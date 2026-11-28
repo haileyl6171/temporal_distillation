@@ -1,0 +1,243 @@
+"""CPU pipeline tests; optional upstream equivalence test with real L0 weights."""
+import json
+import os
+from pathlib import Path
+import sys
+
+import numpy as np
+from PIL import Image
+import pytest
+import torch
+from torch import nn
+import torch.nn.functional as F
+from torch.utils.data import DataLoader
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from temporal_distillation.teacher import io_utils as io
+from temporal_distillation.student.dataset import DistillationDataset, ValidationDataset, collate_samples
+from temporal_distillation.student.model import Student, prompt_geometry
+from temporal_distillation.student.train import (VideoShuffleSampler, bce_loss, mask_iou, train_epoch,
+    validate, save_checkpoint, restore_checkpoint, seed_all)
+
+
+@pytest.fixture
+def prepared(tmp_path):
+    root, teacher = tmp_path / "data", tmp_path / "teacher"
+    videos, rows = {}, []
+    for i, split in enumerate(("train", "validation", "eval")):
+        v = f"v{i}"
+        h, w = 12 + i, 20
+        ids = np.zeros((h, w), np.uint8)
+        ids[2:8, 3:12] = 1
+        ids[8:11, 14:18] = 2
+        for kind in ("JPEGImages", "Annotations"):
+            (root / kind / v).mkdir(parents=True)
+        Image.fromarray(np.repeat((ids * 80)[..., None], 3, axis=-1)).save(root / "JPEGImages" / v / "00000.jpg")
+        Image.fromarray(ids).save(root / "Annotations" / v / "00000.png")
+        videos[v] = dict(split=split, selected_frame_ids=["00000"],
+                         frames=[dict(frame_id="00000", level="low")])
+        # Only object 1 is paired; validation must still contain object 2.
+        for mode in ("image", "video"):
+            mask = ids == 1
+            if mode == "image":
+                mask[:, 3] = False
+                data, kind = (mask[None] * 0.8 + 0.1).astype(np.float16), "prob"
+            else:
+                data, kind = mask[None], "binary"
+            pred = io.VideoPredictions(mode, ["00000"], (h, w), np.array([0]), np.array([1]),
+                np.array([0]), np.array([0.9]), np.array([[3, 2, 12, 8]]), data, kind, ["object"])
+            pred.save(io.pred_path(str(teacher), mode, v))
+        rows.append(dict(video=v, split=split, frame="00000", frame_idx=0, gt_id=1,
+                         bin="low", gt_box_xyxy=[3, 2, 12, 8], det_image=0, det_video=0))
+    (root / "manifest.json").write_text(json.dumps(dict(version=1, videos=videos)))
+    pairs = teacher / "student_pairs.jsonl"
+    pairs.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return root, teacher, pairs
+
+
+def test_paired_data_and_split_isolation(prepared):
+    a, b = (DistillationDataset(*prepared, mode) for mode in ("image", "video"))
+    assert a.records == b.records and len(a) == 1
+    x, y = a[0], b[0]
+    assert x["video"] == y["video"] == "v0"
+    assert np.array_equal(x["image"], y["image"]) and np.array_equal(x["box"], y["box"])
+    assert x["teacher_mask"].dtype == y["teacher_mask"].dtype == bool
+    assert x["teacher_mask"].sum() == 48 and y["teacher_mask"].sum() == 54
+    val = ValidationDataset(prepared[0])
+    assert len(val) == 2 and {val[i]["gt_id"] for i in range(2)} == {1, 2}
+    assert {val[i]["video"] for i in range(2)} == {"v1"}
+
+
+def test_invalid_pair(prepared):
+    root, teacher, pairs = prepared
+    rows = [json.loads(line) for line in pairs.read_text().splitlines()]
+    rows[0]["det_image"] = 99
+    pairs.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    ds = DistillationDataset(root, teacher, pairs, "image")
+    with pytest.raises(ValueError, match="Invalid teacher reference"):
+        ds[0]
+
+
+def test_prompt_geometry():
+    size, box = prompt_geometry((200, 400), [10, 20, 100, 200])
+    assert size == (512, 1024)
+    torch.testing.assert_close(box, torch.tensor([[25.6, 51.2, 256., 512.]]))
+    size, box = prompt_geometry((301, 101), [0, 0, 101, 301])
+    assert size == (1024, 344)
+    torch.testing.assert_close(box, torch.tensor([[0., 0., 344., 1024.]]))
+
+
+class FakePrompt(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(1))
+
+    def get_dense_pe(self):
+        return self.weight
+
+    def forward(self, points, boxes, masks):
+        return boxes, self.weight
+
+
+class FakeDecoder(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(1, 1, 1)
+        nn.init.zeros_(self.conv.weight)
+        nn.init.zeros_(self.conv.bias)
+
+    def forward(self, image_embeddings, image_pe, sparse_prompt_embeddings, dense_prompt_embeddings, multimask_output):
+        assert image_embeddings.shape[0] == 1 and not multimask_output
+        return self.conv(image_embeddings), None
+
+
+class FakeSAM(nn.Module):
+    image_size = (1024, 512)
+
+    def __init__(self):
+        super().__init__()
+        self.image_encoder = nn.Conv2d(3, 1, 1, bias=False)
+        nn.init.ones_(self.image_encoder.weight)
+        self.prompt_encoder = FakePrompt()
+        self.mask_decoder = FakeDecoder()
+
+    def transform(self, image):
+        return F.interpolate(torch.tensor(image).permute(2, 0, 1)[None].float() / 255, (8, 8))[0]
+
+    def postprocess_masks(self, masks, input_size, original_size):
+        return F.interpolate(masks, original_size, mode="bilinear", align_corners=False)
+
+
+def test_gradient_and_overfit():
+    model = Student(FakeSAM())
+    model.train()
+    assert not model.sam.image_encoder.training and not model.sam.prompt_encoder.training
+    assert model.sam.mask_decoder.training
+    samples = [dict(image=np.full((h, w, 3), 255, np.uint8), box=[0, 0, w, h],
+                    teacher_mask=np.ones((h, w), bool)) for h, w in ((8, 10), (10, 8))]
+    optimizer = torch.optim.AdamW(model.sam.mask_decoder.parameters(), lr=0.1)
+    scaler = torch.amp.GradScaler("cuda", enabled=False)
+    before = bce_loss(model(samples), samples).item()
+    for _ in range(5):
+        train_epoch(model, [samples], optimizer, scaler, torch.device("cpu"), False)
+    after = bce_loss(model(samples), samples).item()
+    assert after < before * 0.5
+    assert all(p.grad is None and not p.requires_grad for p in model.sam.image_encoder.parameters())
+    assert all(p.grad is None and not p.requires_grad for p in model.sam.prompt_encoder.parameters())
+    assert all(p.grad is not None for p in model.sam.mask_decoder.parameters())
+
+
+def test_bce_and_iou():
+    logits = [torch.zeros(2, 2), torch.ones(3, 5)]
+    samples = [{"teacher_mask": np.zeros((2, 2), bool)}, {"teacher_mask": np.ones((3, 5), bool)}]
+    assert bce_loss(logits, samples).item() == pytest.approx((np.log(2) + np.log1p(np.exp(-1))) / 2)
+    assert mask_iou(torch.tensor([[1., -1.], [1., -1.]]), np.array([[1, 1], [0, 0]])) == pytest.approx(1 / 3)
+
+
+def test_sampler():
+    records = [{"video": v} for v in ("a", "a", "b", "c", "c", "c")]
+    a, b = (VideoShuffleSampler(records, torch.Generator().manual_seed(42)) for _ in range(2))
+    for _ in range(3):
+        order = list(a)
+        assert order == list(b) and sorted(order) == list(range(len(records)))
+
+
+def test_checkpoint_and_validation(prepared, tmp_path):
+    seed_all(42)
+    device = torch.device("cpu")
+    train = DistillationDataset(*prepared, "video")
+    val = ValidationDataset(prepared[0])
+    model = Student(FakeSAM())
+    optimizer = torch.optim.AdamW(model.sam.mask_decoder.parameters(), lr=0.01)
+    scaler = torch.amp.GradScaler("cuda", enabled=False)
+    gen = torch.Generator().manual_seed(42)
+    loader = DataLoader(train, batch_size=1, collate_fn=collate_samples)
+    assert np.isfinite(train_epoch(model, loader, optimizer, scaler, device, False))
+    metrics = validate(model, DataLoader(val, batch_size=2, collate_fn=collate_samples), device, False)
+    assert metrics["val_count"] == 2 and metrics["val_iou_medium"] is None
+    p = tmp_path / "last.pt"
+    cfg = {"teacher_mode": "video"}
+    save_checkpoint(p, model, optimizer, scaler, 1, metrics["val_iou"], cfg, gen, dict(epoch=1, **metrics))
+    expected = {k: v.clone() for k, v in model.state_dict().items()}
+    expected_order = torch.randperm(10, generator=gen)
+    with torch.no_grad():
+        next(model.sam.mask_decoder.parameters()).add_(1)
+    start, best, last_metrics = restore_checkpoint(p, model, optimizer, scaler, cfg, gen)
+    assert start == 2 and best == metrics["val_iou"]
+    assert last_metrics == dict(epoch=1, **metrics)
+    assert torch.equal(torch.randperm(10, generator=gen), expected_order)
+    for k, v in model.state_dict().items():
+        torch.testing.assert_close(v, expected[k])
+    with pytest.raises(ValueError, match="identical"):
+        restore_checkpoint(p, model, optimizer, scaler, {"teacher_mode": "image"}, gen)
+
+
+@pytest.mark.skipif(not os.environ.get("EFFICIENTVIT_TEST_CKPT"), reason="real L0 checkpoint not supplied")
+def test_real_predictor_equivalence_and_gradients():
+    from efficientvit.models.efficientvit.sam import EfficientViTSamPredictor
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = Student.from_pretrained(os.environ["EFFICIENTVIT_TEST_CKPT"]).to(device).eval()
+    image = np.random.default_rng(42).integers(0, 256, (101, 173, 3), dtype=np.uint8)
+    box = np.array([12, 15, 121, 81], np.float32)
+    predictor = EfficientViTSamPredictor(model.sam)
+    predictor.set_image(image)
+    expected, _, _ = predictor.predict(box=box, multimask_output=False, return_logits=True)
+    with torch.no_grad():
+        actual = model([dict(image=image, box=box)])[0].cpu().numpy()
+    np.testing.assert_allclose(actual, expected[0], rtol=1e-4, atol=1e-4)
+    model.train()
+    logits = model([dict(image=image, box=box)])
+    loss = bce_loss(logits, [dict(teacher_mask=expected[0] > 0)])
+    loss.backward()
+    assert any(p.grad is not None for p in model.sam.mask_decoder.parameters())
+    assert all(p.grad is None for p in model.sam.image_encoder.parameters())
+    assert all(p.grad is None for p in model.sam.prompt_encoder.parameters())
+
+
+def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
+    from temporal_distillation.student import train as training
+    root, teacher, _ = prepared
+    default_config = Path(__file__).resolve().parents[1] / "student" / "config.yaml"
+    cfg = yaml.safe_load(default_config.read_text())
+    cfg["paths"]["teacher_root"] = str(teacher)
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(cfg))
+    out = tmp_path / "runs"
+    monkeypatch.setattr(Student, "from_pretrained", classmethod(lambda cls, _: cls(FakeSAM())))
+    for mode in ("image", "video"):
+        args = ["train", "--config", str(config), "--teacher-mode", mode,
+                "--data-root", str(root),
+                "--pretrained-checkpoint", str(tmp_path / "fake.pt"), "--output-root", str(out),
+                "--epochs", "1", "--batch-size", "2", "--num-workers", "0", "--device", "cpu"]
+        monkeypatch.setattr(sys, "argv", args)
+        training.main()
+        run = out / mode
+        assert {p.name for p in run.iterdir()} == {"best.pt", "last.pt", "metrics.jsonl", "config.yaml"}
+        first = json.loads((run / "metrics.jsonl").read_text())
+        assert first["epoch"] == 1 and first["val_count"] == 2 and first["is_best"]
+        with pytest.raises(FileExistsError):
+            training.main()
+        monkeypatch.setattr(sys, "argv", args + ["--resume"])
+        training.main()
+        assert json.loads((run / "metrics.jsonl").read_text()) == first

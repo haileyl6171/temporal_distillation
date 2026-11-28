@@ -1,3 +1,5 @@
 /temporal_distillation/data/
 __pycache__/
 *.pyc
+.venv/
+/logs/*

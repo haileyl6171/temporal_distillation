@@ -1,0 +1,129 @@
+"""Paired teacher targets for training; independent GT instances for validation."""
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from torch.utils.data import Dataset
+
+from ..teacher import io_utils as io
+
+BINS = ("low", "medium", "high")
+
+
+def _manifest(root):
+    manifest = io.Manifest(str(root))
+    if not manifest.ok:
+        raise FileNotFoundError(f"Prepared MOSE manifest required: {root}/manifest.json")
+    return manifest
+
+
+def _image(root, video, frame):
+    with Image.open(io.frame_path(str(root), video, frame)) as image:
+        return np.array(image.convert("RGB"))
+
+
+def collate_samples(samples):
+    """Keep native image/mask sizes; the model stacks only transformed images."""
+    return samples
+
+
+class DistillationDataset(Dataset):
+    def __init__(self, data_root, teacher_root, pairs_path, teacher_mode):
+        if teacher_mode not in ("image", "video"):
+            raise ValueError("teacher_mode must be image or video")
+        self.root = str(data_root)
+        self.teacher_root = str(teacher_root)
+        self.mode = teacher_mode
+        manifest = _manifest(self.root)
+        selected = {v: set(manifest.selected(v)) for v in manifest.video_ids(["train"])}
+        levels = {v: manifest.levels(v) for v in selected}
+        self.records = []
+        seen = set()
+        with open(pairs_path) as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                r = json.loads(line)
+                v = r["video"]
+                if v not in manifest.videos or r["split"] != manifest.videos[v]["split"]:
+                    raise ValueError(f"Pair/manifest split mismatch: {v}")
+                if r["split"] != "train":
+                    continue
+                key = (v, r["frame"], r["gt_id"])
+                if (r["frame"] not in selected[v] or r["bin"] not in BINS
+                        or r["bin"] != levels[v][r["frame"]] or key in seen
+                        or r["gt_id"] <= 0 or min(r["det_image"], r["det_video"]) < 0):
+                    raise ValueError(f"Invalid or duplicate training pair: {key}")
+                seen.add(key)
+                self.records.append(r)
+        if not self.records:
+            raise ValueError("No training pairs found")
+        # Fail early on missing files in either arm (not silently use different samples).
+        for v in sorted({r["video"] for r in self.records}):
+            for mode in ("image", "video"):
+                path = io.pred_path(self.teacher_root, mode, v)
+                if not Path(path).is_file():
+                    raise FileNotFoundError(path)
+
+    @lru_cache(maxsize=2)
+    def _predictions(self, video):
+        return io.VideoPredictions.load(io.pred_path(self.teacher_root, self.mode, video))
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, index):
+        r = self.records[index]
+        v, frame = r["video"], r["frame"]
+        image = _image(self.root, v, frame)
+        pred = self._predictions(v)
+        det, fi = r[f"det_{self.mode}"], r["frame_idx"]
+        if (pred.mode != self.mode or pred.mask_kind not in ("binary", "logit", "prob")
+                or not 0 <= det < len(pred.mask_data) or not 0 <= fi < len(pred.frame_names)
+                or pred.frame_idx[det] != fi or pred.frame_names[fi] != frame
+                or tuple(pred.frame_hw) != image.shape[:2]):
+            raise ValueError(f"Invalid teacher reference: {v}/{frame}, {self.mode}, row {det}")
+        box = np.asarray(r["gt_box_xyxy"], dtype=np.float32)
+        h, w = image.shape[:2]
+        if (box.shape != (4,) or not np.isfinite(box).all() or not
+                (0 <= box[0] < box[2] <= w and 0 <= box[1] < box[3] <= h)):
+            raise ValueError(f"Invalid GT box: {v}/{frame}")
+        mask = pred.binary_masks(np.array([det]))[0]
+        return dict(image=image, box=box, teacher_mask=mask,
+                    video=v, frame=frame, gt_id=r["gt_id"], bin=r["bin"])
+
+
+class ValidationDataset(Dataset):
+    """All visible objects on selected validation frames, without teacher filtering."""
+    def __init__(self, data_root):
+        self.root = str(data_root)
+        manifest = _manifest(self.root)
+        self.records = []
+        for v in manifest.video_ids(["validation"]):
+            levels = manifest.levels(v)
+            for frame in manifest.selected(v):
+                level = levels[frame]
+                if level not in BINS:
+                    raise ValueError(f"Invalid validation bin: {v}/{frame}: {level}")
+                ids = io.read_gt_ids(self.root, v, frame)
+                for gid in np.unique(ids):
+                    if gid != 0:
+                        self.records.append((v, frame, int(gid), level))
+        if not self.records:
+            raise ValueError("No validation objects found")
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, index):
+        v, frame, gid, level = self.records[index]
+        image = _image(self.root, v, frame)
+        mask = io.read_gt_ids(self.root, v, frame) == gid
+        if mask.shape != image.shape[:2] or not mask.any():
+            raise ValueError(f"Invalid GT mask: {v}/{frame}/{gid}")
+        return dict(image=image, box=np.asarray(io.mask_to_box(mask), dtype=np.float32),
+                    gt_mask=mask, video=v, frame=frame, gt_id=gid, bin=level)
