@@ -9,8 +9,8 @@ training:
   weight_decay: 0.0001
   mixed_precision: true
 paths:
-  data_root: temporal_distillation/sample_data/data
-  teacher_root: temporal_distillation/sample_data/teacher_outputs
-  pairs: null  # Defaults to student_pairs.jsonl under teacher_root.
+  data_root: mosev1
+  teacher_root: data/masks
+  pairs: data/pairs.jsonl  # defaults to student_pairs.jsonl under teacher_root
   pretrained_checkpoint: checkpoints/efficientvit_sam_l0.pt
-  output_root: student_outputs
+  output_root: student_outputs/video

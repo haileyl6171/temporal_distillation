@@ -63,7 +63,12 @@ class DistillationDataset(Dataset):
         if not self.records:
             raise ValueError("No training pairs found")
         # Fail early on missing files in either arm (not silently use different samples).
+        self.bundles = {}
         for v in sorted({r["video"] for r in self.records}):
+            bundle = Path(self.teacher_root) / f"{v}.npz"
+            if bundle.is_file():
+                self.bundles[v] = bundle
+                continue
             for mode in ("image", "video"):
                 path = io.pred_path(self.teacher_root, mode, v)
                 if not Path(path).is_file():
@@ -73,6 +78,33 @@ class DistillationDataset(Dataset):
     def _predictions(self, video):
         return io.VideoPredictions.load(io.pred_path(self.teacher_root, self.mode, video))
 
+    @lru_cache(maxsize=2)
+    def _packed_masks(self, video):
+        with np.load(self.bundles[video], allow_pickle=False) as bundle:
+            rows = {(frame, gid): i for i, (frame, gid) in
+                    enumerate(zip(bundle["frame"], bundle["gt_id"]))}
+            return tuple(bundle["hw"]), rows, bundle[f"{self.mode}_mask"]
+
+    def _teacher_mask(self, r, hw):
+        v, frame = r["video"], r["frame"]
+        if v in self.bundles:
+            mask_hw, rows, masks = self._packed_masks(v)
+            key = (frame, r["gt_id"])
+            h, w = hw
+            if (mask_hw != hw or key not in rows
+                    or masks.shape != (len(rows), (h * w + 7) // 8)):
+                raise ValueError(f"Invalid bundled teacher reference: {v}/{frame}/{r['gt_id']}")
+            return np.unpackbits(masks[rows[key]], count=h * w, bitorder="big").reshape(hw).astype(bool)
+
+        pred = self._predictions(v)
+        det, fi = r[f"det_{self.mode}"], r["frame_idx"]
+        if (pred.mode != self.mode or pred.mask_kind not in ("binary", "logit", "prob")
+                or not 0 <= det < len(pred.mask_data) or not 0 <= fi < len(pred.frame_names)
+                or pred.frame_idx[det] != fi or pred.frame_names[fi] != frame
+                or tuple(pred.frame_hw) != hw):
+            raise ValueError(f"Invalid teacher reference: {v}/{frame}, {self.mode}, row {det}")
+        return pred.binary_masks(np.array([det]))[0]
+
     def __len__(self):
         return len(self.records)
 
@@ -80,19 +112,12 @@ class DistillationDataset(Dataset):
         r = self.records[index]
         v, frame = r["video"], r["frame"]
         image = _image(self.root, v, frame)
-        pred = self._predictions(v)
-        det, fi = r[f"det_{self.mode}"], r["frame_idx"]
-        if (pred.mode != self.mode or pred.mask_kind not in ("binary", "logit", "prob")
-                or not 0 <= det < len(pred.mask_data) or not 0 <= fi < len(pred.frame_names)
-                or pred.frame_idx[det] != fi or pred.frame_names[fi] != frame
-                or tuple(pred.frame_hw) != image.shape[:2]):
-            raise ValueError(f"Invalid teacher reference: {v}/{frame}, {self.mode}, row {det}")
         box = np.asarray(r["gt_box_xyxy"], dtype=np.float32)
         h, w = image.shape[:2]
         if (box.shape != (4,) or not np.isfinite(box).all() or not
                 (0 <= box[0] < box[2] <= w and 0 <= box[1] < box[3] <= h)):
             raise ValueError(f"Invalid GT box: {v}/{frame}")
-        mask = pred.binary_masks(np.array([det]))[0]
+        mask = self._teacher_mask(r, (h, w))
         return dict(image=image, box=box, teacher_mask=mask,
                     video=v, frame=frame, gt_id=r["gt_id"], bin=r["bin"])
 

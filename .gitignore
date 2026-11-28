@@ -4,3 +4,7 @@ __pycache__/
 .venv/
 /logs/*
 /student_outputs/
+/checkpoints/
+data/
+mosev1/
+temporal_distillation/sample_data/
