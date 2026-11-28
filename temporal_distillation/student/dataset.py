@@ -98,12 +98,14 @@ class DistillationDataset(Dataset):
 
 
 class ValidationDataset(Dataset):
-    """All visible objects on selected validation frames, without teacher filtering."""
-    def __init__(self, data_root):
+    """All visible objects on selected validation or eval frames, without teacher filtering."""
+    def __init__(self, data_root, split="validation"):
+        if split not in ("validation", "eval"):
+            raise ValueError("Expected validation or eval split")
         self.root = str(data_root)
         manifest = _manifest(self.root)
         self.records = []
-        for v in manifest.video_ids(["validation"]):
+        for v in manifest.video_ids([split]):
             levels = manifest.levels(v)
             for frame in manifest.selected(v):
                 level = levels[frame]

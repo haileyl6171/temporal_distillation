@@ -20,6 +20,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
+from pathlib import Path
 from collections import defaultdict
 
 import numpy as np
@@ -38,6 +40,8 @@ def parse_args():
     p.add_argument("--diff-thr", type=float, default=0.9)
     p.add_argument("--pair-iou", type=float, default=0.5)
     p.add_argument("--write-pairs", action="store_true")
+    p.add_argument("--final-eval", action="store_true",
+                   help="strict held-out mask evaluation; writes per-instance JSONL, not training pairs")
     p.add_argument("--max-videos", type=int, default=None)
     return p.parse_args()
 
@@ -56,9 +60,62 @@ def per_frame_masks(preds: io.VideoPredictions):
     return out
 
 
+def final_eval(a, manifest):
+    # Keep legacy script invocation (python teacher/evaluate_teacher.py) working.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from temporal_distillation.metrics import boundary_f1, summarize
+
+    if not manifest.ok or a.write_pairs or a.max_videos is not None or a.splits not in (None, ["eval"]):
+        raise ValueError("--final-eval requires a manifest and the complete eval split; no --write-pairs")
+    videos = manifest.video_ids(["eval"])
+    if not videos:
+        raise ValueError("Empty eval split")
+    results = {mode: [] for mode in ("image", "video")}
+    for v in videos:
+        names = io.frame_names(a.data_root, v)
+        selected = set(manifest.selected(v))
+        levels = manifest.levels(v)
+        if not selected or not selected <= set(names):
+            raise ValueError(f"Missing selected frames: {v}")
+        gt_by_frame = {}
+        for f, name in enumerate(names):
+            if name in selected:
+                gts = io.gt_masks(io.read_gt_ids(a.data_root, v, name))
+                if gts:
+                    gt_by_frame[f] = gts
+        for mode, rows in results.items():
+            preds = load_mode(a.out_dir, mode, v)
+            if preds is None:
+                raise FileNotFoundError(io.pred_path(a.out_dir, mode, v))
+            if preds.mode != mode or preds.frame_names != names:
+                raise ValueError(f"Prediction frame/mode mismatch: {mode}/{v}")
+            # No 0.5 training-pair cutoff: positive-overlap assignments keep their IoU.
+            masks = per_frame_masks(preds)
+            for gts in gt_by_frame.values():
+                if any(gt.shape != preds.frame_hw for gt in gts.values()):
+                    raise ValueError(f"Mask shape mismatch: {mode}/{v}")
+            for r in mt.evaluate_video(gt_by_frame, masks, thr=np.nextafter(0.0, 1.0)):
+                f, gid = r["frame_idx"], r["gt_id"]
+                score = 0.0
+                if r["matched"]:
+                    indices, frame_masks = masks[f]
+                    pred = frame_masks[np.searchsorted(indices, r["det"])]
+                    score = boundary_f1(pred, gt_by_frame[f][gid])
+                rows.append(dict(model=f"teacher_{mode}", video=v, frame=names[f],
+                                 gt_id=gid, bin=levels[names[f]], iou=r["iou"], boundary_f1=score))
+    for mode, rows in results.items():
+        if not rows:
+            raise ValueError("No held-out GT objects")
+        path = Path(a.out_dir) / f"teacher_{mode}_eval.jsonl"
+        path.write_text("".join(json.dumps(r, allow_nan=False) + "\n" for r in rows))
+        print(mode, json.dumps(summarize(rows)))
+
+
 def main():
     a = parse_args()
     manifest = io.Manifest(a.data_root)
+    if a.final_eval:
+        return final_eval(a, manifest)
     videos = sorted(os.listdir(os.path.join(a.out_dir, "image")))
     videos = [v[:-4] for v in videos if v.endswith(".npz")]
     if manifest.ok and a.splits:

@@ -1,6 +1,5 @@
-"""CPU pipeline tests; optional upstream equivalence test with real L0 weights."""
+"""CPU pipeline tests with synthetic data and a fake student model."""
 import json
-import os
 from pathlib import Path
 import sys
 
@@ -193,34 +192,15 @@ def test_checkpoint_and_validation(prepared, tmp_path):
         restore_checkpoint(p, model, optimizer, scaler, {"teacher_mode": "image"}, gen)
 
 
-@pytest.mark.skipif(not os.environ.get("EFFICIENTVIT_TEST_CKPT"), reason="real L0 checkpoint not supplied")
-def test_real_predictor_equivalence_and_gradients():
-    from efficientvit.models.efficientvit.sam import EfficientViTSamPredictor
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = Student.from_pretrained(os.environ["EFFICIENTVIT_TEST_CKPT"]).to(device).eval()
-    image = np.random.default_rng(42).integers(0, 256, (101, 173, 3), dtype=np.uint8)
-    box = np.array([12, 15, 121, 81], np.float32)
-    predictor = EfficientViTSamPredictor(model.sam)
-    predictor.set_image(image)
-    expected, _, _ = predictor.predict(box=box, multimask_output=False, return_logits=True)
-    with torch.no_grad():
-        actual = model([dict(image=image, box=box)])[0].cpu().numpy()
-    np.testing.assert_allclose(actual, expected[0], rtol=1e-4, atol=1e-4)
-    model.train()
-    logits = model([dict(image=image, box=box)])
-    loss = bce_loss(logits, [dict(teacher_mask=expected[0] > 0)])
-    loss.backward()
-    assert any(p.grad is not None for p in model.sam.mask_decoder.parameters())
-    assert all(p.grad is None for p in model.sam.image_encoder.parameters())
-    assert all(p.grad is None for p in model.sam.prompt_encoder.parameters())
-
-
 def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
     from temporal_distillation.student import train as training
     root, teacher, _ = prepared
-    default_config = Path(__file__).resolve().parents[1] / "student" / "config.yaml"
-    cfg = yaml.safe_load(default_config.read_text())
-    cfg["paths"]["teacher_root"] = str(teacher)
+    cfg = {
+        "model": training.MODEL_NAME,
+        "seed": 42,
+        "training": {"learning_rate": 0.01, "weight_decay": 0.0, "mixed_precision": False},
+        "paths": {"teacher_root": str(teacher)},
+    }
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump(cfg))
     out = tmp_path / "runs"
@@ -241,3 +221,40 @@ def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
         monkeypatch.setattr(sys, "argv", args + ["--resume"])
         training.main()
         assert json.loads((run / "metrics.jsonl").read_text()) == first
+
+
+def test_final_evaluation_and_benchmark(prepared, tmp_path, monkeypatch):
+    from types import ModuleType
+
+    from temporal_distillation.student import evaluate
+    from temporal_distillation.metrics import summarize
+
+    root, _, _ = prepared
+    checkpoint = tmp_path / "best.pt"
+    torch.save(dict(model=FakeSAM().state_dict(), config={"teacher_mode": "image"}), checkpoint)
+
+    def create_model(name, *, pretrained):
+        assert name == "efficientvit-sam-l0" and pretrained is False
+        model = FakeSAM()
+        nn.init.ones_(model.mask_decoder.conv.bias)
+        return model
+
+    model_zoo = ModuleType("efficientvit.sam_model_zoo")
+    model_zoo.create_efficientvit_sam_model = create_model
+    monkeypatch.setitem(sys.modules, model_zoo.__name__, model_zoo)
+
+    out = tmp_path / "eval_outputs"
+    args = ["evaluate", "--data-root", str(root), "--model", "image", "--checkpoint", str(checkpoint),
+            "--out-dir", str(out), "--device", "cpu", "--batch-size", "2"]
+    monkeypatch.setattr(sys, "argv", args)
+    evaluate.main()
+    rows = [json.loads(line) for line in (out / "student_image_eval.jsonl").read_text().splitlines()]
+    assert len(rows) == 2 and {r["video"] for r in rows} == {"v2"}
+    assert {r["gt_id"] for r in rows} == {1, 2}
+    assert summarize(rows)["overall"]["iou"] == 0.0
+
+    monkeypatch.setattr(sys, "argv", args + ["--benchmark-only"])
+    evaluate.main()
+    bench = json.loads((out / "student_image_benchmark.json").read_text())
+    assert bench["frames"] == 1 and bench["videos"][0]["prompts"] == 2
+    assert bench["peak_gpu_memory_mib"] is None

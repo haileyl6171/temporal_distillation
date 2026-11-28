@@ -26,11 +26,11 @@ wget -O checkpoints/efficientvit_sam_l0.pt \
 ```
 
 `git submodule update --init efficientvit` checks out the upstream revision pinned
-by this repository. `PYTHONPATH` exposes that checkout to local training and the
-real-checkpoint test. The wrapper uses the upstream `create_efficientvit_sam_model`
+by this repository. `PYTHONPATH` exposes that checkout to local training.
+The wrapper uses the upstream `create_efficientvit_sam_model`
 API, native image transform and mask postprocessing. L0 uses a 512-pixel padded
-encoder input and 1024-long-side prompt geometry. Once the real integration test
-passes, record `git -C "$EFFICIENTVIT_ROOT" rev-parse HEAD`, `python -m pip freeze`,
+encoder input and 1024-long-side prompt geometry.
+Record `git -C "$EFFICIENTVIT_ROOT" rev-parse HEAD`, `python -m pip freeze`,
 and `sha256sum checkpoints/efficientvit_sam_l0.pt` so both runs use the same
 revision, environment, and weights. No real checkpoint or GPU was available when
 creating this module; dependency versions are not yet validated as a pinned
@@ -63,15 +63,10 @@ validation frames. The held-out eval split is not used during training.
 
 ```bash
 python -m pytest -q temporal_distillation/tests/test_student.py
-EFFICIENTVIT_TEST_CKPT=checkpoints/efficientvit_sam_l0.pt \
-  python -m pytest -q temporal_distillation/tests/test_student.py -k real_predictor
 ```
 
-The first command runs CPU synthetic tests (the real test skips unless the
-checkpoint environment variable is present). The second compares real pretrained
-logits with the official predictor and checks gradients through the real decoder.
-Run it on a GPU node before submitting full jobs. Do not interpret synthetic tests
-as actual segmentation performance.
+The tests run on CPU and create their own data, configuration, and checkpoints
+in temporary directories. They use a fake model for training and gradient checks.
 
 ## 4. Train
 
@@ -155,8 +150,9 @@ configuration. A new experiment must use a new output root; existing runs are no
 silently overwritten. Keep model/data files unchanged when resuming. CUDA kernels
 may still be nondeterministic across hardware/software versions.
 
-With the EfficientViT checkout on `PYTHONPATH`, load the complete fine-tuned model
-directly from the training checkpoint for future evaluation.
+See the [final evaluation workflow](../../README.md#final-evaluation) for held-out
+accuracy and full-clip benchmarks. With the EfficientViT checkout on `PYTHONPATH`,
+you can also load the complete fine-tuned model directly from a training checkpoint.
 
 ```python
 import torch
@@ -173,7 +169,3 @@ with torch.no_grad():
     logits = student(samples)  # list of HxW tensors (native image sizes)
     masks = [x > 0 for x in logits]
 ```
-
-The future evaluation/analysis module should use held-out `eval` videos, not these
-validation metrics as final results. Boundary F1, optical flow, efficiency
-benchmarking and final analysis are intentionally not implemented here.

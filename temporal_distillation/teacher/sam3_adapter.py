@@ -183,10 +183,6 @@ class Sam3Teacher:
                     box = _box_from_mask(masks[k], hw)
                 dets.append(dict(inst_id=int(ids[k]), score=float(probs[k]), box=box, mask=masks[k], kind="binary"))
             out[f] = dets
-        try:
-            pred.handle_request(dict(type="close_session", session_id=sid))
-        except Exception:
-            pass
         return out
 
 
