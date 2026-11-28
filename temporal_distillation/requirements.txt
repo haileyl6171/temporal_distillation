@@ -1,0 +1,7 @@
+# Analysis / pipeline dependencies (SAM 3 itself is installed separately, see teacher/README.md).
+# SAM 3 requires numpy<2, so keep numpy and OpenCV pinned to compatible versions.
+numpy>=1.26,<2
+scipy<1.16
+pillow
+opencv-python-headless<4.12
+pytest
