@@ -1,0 +1,8 @@
+data/
+logs/
+teacher_outputs/
+*.npz
+*.out
+*.err
+__pycache__/
+.pytest_cache/
