@@ -15,7 +15,12 @@ cd "${REPO:-$SLURM_SUBMIT_DIR}"
 DATA_ROOT=${DATA_ROOT:?set DATA_ROOT to the prepared MOSE directory}
 TEACHER_ROOT=${TEACHER_ROOT:?set TEACHER_ROOT to the SAM 3 predictions directory}
 
-export PYTHONUNBUFFERED=1
+args=(--data-root "$DATA_ROOT" --final-eval)
+case ${TEACHER_FORMAT:-raw} in
+    raw) args+=(--out-dir "$TEACHER_ROOT") ;;
+    packed) args+=(--packed-root "$TEACHER_ROOT" --out-dir "${EVAL_OUT_DIR:-eval_outputs}") ;;
+    *) printf 'TEACHER_FORMAT must be raw or packed.\n' >&2; exit 2 ;;
+esac
 
-srun .venv/bin/python temporal_distillation/teacher/evaluate_teacher.py \
-    --data-root "$DATA_ROOT" --out-dir "$TEACHER_ROOT" --final-eval
+export PYTHONUNBUFFERED=1 OPENBLAS_NUM_THREADS="$SLURM_CPUS_PER_TASK"
+srun .venv/bin/python temporal_distillation/teacher/evaluate_teacher.py "${args[@]}"

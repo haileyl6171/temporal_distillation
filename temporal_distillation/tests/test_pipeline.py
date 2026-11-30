@@ -231,3 +231,33 @@ def test_final_teacher_eval_and_benchmark(tmp_path):
     os.unlink(io.pred_path(out, "video", "vid1"))
     result = subprocess.run([sys.executable] + cmd, capture_output=True, text=True)
     assert result.returncode != 0 and "FileNotFoundError" in result.stderr
+
+
+def test_final_teacher_eval_packed(tmp_path):
+    root, archive, out = tmp_path / "mose", tmp_path / "archive", tmp_path / "out"
+    make_dataset(root, n_frames=4)
+    add_manifest(root, n_frames=4)
+    (archive / "masks").mkdir(parents=True)
+    bundle = archive / "masks" / "vid1.npz"
+    frames = ["00002", "00002", "00000", "00000"]
+    gids = [2, 1, 2, 1]
+    masks = [io.read_gt_ids(root, "vid1", frame) == gid for frame, gid in zip(frames, gids)]
+    packed = np.packbits(np.reshape(masks, (4, -1)), axis=1)
+    data = dict(frame=frames, gt_id=gids, image_mask=packed, video_mask=packed,
+                matched_image=[True] * 4, matched_video=[False, True, True, True])
+    np.savez(bundle, hw=[H, W], **data)
+
+    cmd = [os.path.join(TEACHER, "evaluate_teacher.py"), "--data-root", str(root),
+           "--out-dir", str(out), "--final-eval", "--packed-root", str(archive)]
+    run(cmd)
+    for mode, expected in (("image", 1.0), ("video", 0.0)):
+        rows = [json.loads(line) for line in (out / f"teacher_{mode}_eval.jsonl").read_text().splitlines()]
+        assert len(rows) == 4
+        assert rows[0] == dict(model=f"teacher_{mode}", video="vid1", frame="00002", gt_id=2,
+                               bin="high", matching_protocol="archived assignments",
+                               iou=expected, boundary_f1=expected)
+        assert all(r["iou"] == r["boundary_f1"] == 1 for r in rows[1:])
+
+    np.savez(bundle, hw=[H, W], **{name: values[:-1] for name, values in data.items()})
+    result = subprocess.run([sys.executable] + cmd, capture_output=True, text=True)
+    assert result.returncode != 0 and "Packed rows do not match held-out GT objects" in result.stderr

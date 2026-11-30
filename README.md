@@ -118,53 +118,61 @@ python -m temporal_distillation.student.evaluate --data-root "$DATA" \
   --pretrained-checkpoint "$PRETRAINED" --model pretrained --out-dir "$RESULTS"
 ```
 
-Each model writes a `*_eval.jsonl` file, one row per visible GT object in each selected frame. Final teacher evaluation requires both modes for every eval video and uses existing one-to-one IoU matching, retaining every positive-overlap assignment (not the 0.5 training cutoff). Unmatched GT objects score zero. Students use GT boxes and all GT objects, not just teacher-matched pairs. Boundary F1 uses inner mask contours and a tolerance of 0.8% of the image diagonal, rounded up to a minimum of one pixel; it is not the exact DAVIS implementation. Occlusion bins retain the existing frame-level definition. These are GT-object segmentation scores, not detection precision scores.
+Each model writes a `*_eval.jsonl` file, one row per visible GT object in each selected frame. Final teacher evaluation requires both modes for every eval video. With raw detections, it uses one-to-one IoU matching and retains every positive-overlap assignment. Unmatched GT objects score zero. Students use GT boxes and all GT objects, not just teacher-matched pairs. Boundary F1 uses inner mask contours and a tolerance of 0.8% of the image diagonal, rounded up to a minimum of one pixel; it is not the exact DAVIS implementation. Occlusion bins retain the existing frame-level definition. These are GT-object segmentation scores, not detection precision scores.
 
 Teacher generation checks that video propagation returns every selected frame. If older eval outputs may have missing frames, regenerate both eval modes with `--overwrite`. Saved masks record detections only, so the evaluator treats frames with no saved detections as misses.
 
-### Engaging SLURM
-
-From the repo root on the Engaging login node, submit the jobs with `sbatch`.
-Both scoring jobs and the report job use `.venv`. Student scoring also uses the
-EfficientViT submodule. Teacher mask generation and teacher benchmarking use the
-`sam3` Conda environment.
+Use `.venv` to score saved assignments from a packed teacher archive such as `teacher_full_eval`.
 
 ```bash
-export DATA_ROOT=/path/to/prepared/mose
-export TEACHER_ROOT=/path/to/teacher_outputs
-export STUDENT_ROOT=/path/to/student_outputs
-
-mkdir -p logs
-teacher_job=$(sbatch --parsable temporal_distillation/teacher/run_eval.sbatch)
-student_job=$(sbatch --parsable temporal_distillation/student/run_eval.sbatch)
-sbatch --kill-on-invalid-dep=yes \
-  --dependency="afterok:${teacher_job%%;*}:${student_job%%;*}" \
-  temporal_distillation/run_compare.sbatch
+.venv/bin/python temporal_distillation/teacher/evaluate_teacher.py --final-eval \
+  --data-root mosev1 --packed-root teacher_full_eval --out-dir eval_outputs/run2
 ```
 
-The summary job writes `eval_outputs/summary.json` and `eval_outputs/summary.md`
-after both scoring jobs succeed. Set `EVAL_OUT_DIR` to choose another output
-directory.
+The archive stores both modes in `masks/<video>.npz`. Point `compare.py` at the two teacher JSONL files in `--out-dir`. The report labels these scores as archived assignments. Raw-detection evaluation can retain positive-overlap matches that the archive omitted.
 
-If held-out teacher predictions are missing, submit the existing generation array
-first. Add `--dependency="afterok:${generation_job%%;*}"` to the teacher scoring
-submission above so scoring waits for the masks.
+### Engaging SLURM
+
+From the repo root on the Engaging login node, submit the complete accuracy evaluation.
 
 ```bash
-generation_job=$(OUT_DIR="$TEACHER_ROOT" CKPT=/path/to/sam3.pt \
-  PROMPTS=temporal_distillation/manifests/prompts_mose.json SPLIT_FILE= EXTRA_ARGS="--splits eval" \
-  sbatch --parsable --array=0-3 temporal_distillation/teacher/run_array.sbatch)
+sbatch temporal_distillation/run_eval.sbatch
+```
+
+The launcher reads [config/eval.yaml](config/eval.yaml), which defaults to `mosev1`,
+`student_outputs/run2`, and the packed `teacher_full_eval` archive. Edit that file
+or pass another YAML config as the first argument to the script. The launcher saves
+a copy of the config in `logs/` and logs the three job IDs to `slurm-<jobid>.out`.
+The CPU teacher job and GPU student job can run in parallel. After both succeed,
+the summary job writes `summary.json` and `summary.md` under `eval_out_dir`, which
+defaults to `eval_outputs/run2`. The launcher and all three jobs use `.venv`, and
+the student job also uses the EfficientViT submodule.
+
+To evaluate raw teacher detections, set `teacher_format: raw` and point `teacher_root`
+at the directory containing `image/` and `video/`. If the detections still need
+generation, use the `sam3` Conda environment or submit the existing generation array
+job, then submit the evaluation launcher after it succeeds.
+
+```bash
+REPO="$PWD/temporal_distillation" DATA_ROOT="$PWD/mosev1" \
+  OUT_DIR=/path/to/teacher_outputs CKPT=/path/to/sam3.pt \
+  PROMPTS="$PWD/temporal_distillation/manifests/prompts_mose.json" SPLIT_FILE= \
+  EXTRA_ARGS="--splits eval" sbatch --array=0-3 temporal_distillation/teacher/run_array.sbatch
 ```
 
 ### Efficiency (optional separate run, no predictions saved)
 
-On Engaging, submit the single-GPU benchmark with the same paths set above.
+On Engaging, submit the single-GPU benchmark with the same dataset, checkpoint
+and output paths as in the evaluation config.
 It defaults to three clips. Set `BENCHMARK_VIDEOS=40` for the full MOSE eval split.
-Once the benchmark and both scoring jobs finish, submit `run_compare.sbatch`
-with `RUN_BENCHMARK=1` to include efficiency results in the summary.
+Set `include_benchmarks: true` in the eval config to include existing benchmark
+JSON files in a new evaluation summary. To update a report from existing accuracy
+scores, use the aggregate command below.
 
 ```bash
-SAM3_CKPT=/path/to/sam3.pt sbatch temporal_distillation/run_benchmark.sbatch
+DATA_ROOT="$PWD/mosev1" STUDENT_ROOT="$PWD/student_outputs/run2" \
+  EVAL_OUT_DIR="$PWD/eval_outputs/run2" SAM3_CKPT=/path/to/sam3.pt \
+  sbatch temporal_distillation/run_benchmark.sbatch
 ```
 
 Use the same GPU model and full video sequences for each model. For a quick benchmark use the first 3 sorted eval clips in every command; remove `--max-videos 3` everywhere to use the full eval split. Run each command in a fresh process on one visible GPU, without SLURM array sharding. In the teacher environment:

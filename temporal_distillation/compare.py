@@ -10,19 +10,24 @@ MODELS = ("teacher_image", "teacher_video", "student_pretrained", "student_image
 
 def compare(paths):
     results, expected = {}, None
+    teacher_matching = {}
     for path in paths:
         rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
         if not rows:
             raise ValueError(f"Empty results: {path}")
         name = rows[0]["model"]
+        protocol = rows[0].get("matching_protocol")
         keys = {(r["video"], r["frame"], r["gt_id"]): r["bin"] for r in rows}
-        if (len(keys) != len(rows) or any(r["model"] != name for r in rows)
+        if (len(keys) != len(rows)
+                or any(r["model"] != name or r.get("matching_protocol") != protocol for r in rows)
                 or name not in MODELS or name in results):
             raise ValueError(f"Invalid or duplicate results: {path}")
         if expected is not None and keys != expected:
             raise ValueError(f"Evaluation instances or bins differ: {path}")
         expected = keys
         results[name] = summarize(rows)
+        if name.startswith("teacher_") and protocol is not None:
+            teacher_matching[name] = protocol
     required = set(MODELS) - {"student_pretrained"}
     if not required <= results.keys():
         raise ValueError(f"Missing models: {sorted(required - results.keys())}")
@@ -33,7 +38,10 @@ def compare(paths):
             a = results[f"{prefix}_image"][group]["iou"]
             b = results[f"{prefix}_video"][group]["iou"]
             improvements[group][f"{prefix}_delta_iou"] = b - a if a is not None else None
-    return dict(accuracy=results, improvements=improvements)
+    report = dict(accuracy=results, improvements=improvements)
+    if teacher_matching:
+        report["teacher_matching"] = teacher_matching
+    return report
 
 
 def compare_benchmarks(paths):
@@ -63,6 +71,8 @@ def markdown_report(report):
             values = [r["overall"]["iou"], r["overall"]["boundary_f1"],
                       *(r[b]["iou"] for b in ("low", "medium", "high"))]
             lines.append("| " + " | ".join([name, *map(fmt, values)]) + " |")
+    for name, protocol in report.get("teacher_matching", {}).items():
+        lines += ["", f"`{name}` uses {protocol}."]
     lines += ["", "## IoU improvement (video minus image)", "",
               "| Occlusion | Teacher ΔIoU | Student ΔIoU |", "|---|---:|---:|"]
     for group, values in report["improvements"].items():

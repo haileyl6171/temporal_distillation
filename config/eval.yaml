@@ -1,0 +1,8 @@
+# Paths are relative to the repository root unless absolute.
+data_root: mosev1
+student_root: student_outputs/run2
+teacher_root: teacher_full_eval
+teacher_format: packed  # Use raw for separate image/ and video/ detections.
+eval_out_dir: eval_outputs/run2
+batch_size: 8
+include_benchmarks: false

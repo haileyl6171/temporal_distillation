@@ -29,6 +29,12 @@ def test_aggregation_and_paired_deltas(tmp_path):
     assert result["improvements"]["overall"]["teacher_delta_iou"] == pytest.approx(.2)
     assert result["improvements"]["high"]["student_delta_iou"] == pytest.approx(.1)
     assert result["improvements"]["low"]["student_delta_iou"] is None
+    for path in paths[:2]:
+        row = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(row, matching_protocol="archived assignments")) + "\n")
+    result = compare(paths)
+    assert result["teacher_matching"] == dict.fromkeys(("teacher_image", "teacher_video"), "archived assignments")
+    assert "`teacher_video` uses archived assignments." in markdown_report(result)
     row = json.loads(paths[-1].read_text())
     row["gt_id"] = 2
     paths[-1].write_text(json.dumps(row))

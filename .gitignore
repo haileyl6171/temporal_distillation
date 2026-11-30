@@ -11,3 +11,4 @@ temporal_distillation/sample_data/
 eval_outputs/
 old_data/
 teacher_data/
+teacher_full_eval/
