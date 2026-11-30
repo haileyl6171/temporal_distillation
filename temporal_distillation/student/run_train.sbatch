@@ -14,8 +14,7 @@ set -euo pipefail
 
 # Submit from the repository root.
 cd "${REPO:-$SLURM_SUBMIT_DIR}"
-CONFIG=${1:-temporal_distillation/student/config.yaml}
-TEACHER_MODE=${TEACHER_MODE:?set TEACHER_MODE to image or video}
+CONFIG=${1:-config/student.yaml}
 
 if [[ ! -f .venv/bin/activate || ! -x .venv/bin/python ]]; then
     printf 'Create .venv and install the student requirements on the cluster before submitting.\n' >&2
@@ -33,7 +32,8 @@ export PYTHONPATH="$EFFICIENTVIT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 
-args=(--config "$CONFIG" --teacher-mode "$TEACHER_MODE")
+args=(--config "$CONFIG")
+if [[ -n ${TEACHER_MODE:-} ]]; then args+=(--teacher-mode "$TEACHER_MODE"); fi
 if [[ -n ${DATA_ROOT:-} ]]; then args+=(--data-root "$DATA_ROOT"); fi
 if [[ -n ${TEACHER_ROOT:-} ]]; then args+=(--teacher-root "$TEACHER_ROOT"); fi
 if [[ -n ${CKPT:-} ]]; then args+=(--pretrained-checkpoint "$CKPT"); fi

@@ -143,8 +143,8 @@ def restore_checkpoint(path, model, optimizer, scaler, config, generator):
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--config", default="temporal_distillation/student/config.yaml")
-    p.add_argument("--teacher-mode", required=True, choices=("image", "video"))
+    p.add_argument("--config", default="config/student.yaml")
+    p.add_argument("--teacher-mode", choices=("image", "video"), help="override teacher_mode from the YAML")
     for name in ("data-root", "teacher-root", "pairs", "pretrained-checkpoint", "output-root"):
         p.add_argument(f"--{name}")
     for name in ("epochs", "batch-size", "num-workers", "seed"):
@@ -159,7 +159,9 @@ def resolve_config(a):
         cfg = yaml.safe_load(f)
     if cfg["model"] != MODEL_NAME:
         raise ValueError(f"Only {MODEL_NAME} is supported")
-    cfg["teacher_mode"] = a.teacher_mode
+    cfg["teacher_mode"] = a.teacher_mode or cfg.get("teacher_mode")
+    if cfg["teacher_mode"] not in ("image", "video"):
+        raise ValueError("Set teacher_mode to image or video in the YAML or pass --teacher-mode")
     cfg["device"] = a.device
     if a.seed is not None:
         cfg["seed"] = a.seed
@@ -184,19 +186,20 @@ def resolve_config(a):
 def main():
     a = parse_args()
     cfg = resolve_config(a)
+    teacher_mode = cfg["teacher_mode"]
     seed_all(cfg["seed"])
     t, p = cfg["training"], cfg["paths"]
     device = torch.device(a.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; use a GPU node or --device cpu for debugging")
     amp = bool(t["mixed_precision"] and device.type == "cuda")
-    out = Path(p["output_root"]) / a.teacher_mode
+    out = Path(p["output_root"]) / teacher_mode
     out.mkdir(parents=True, exist_ok=True)
     if a.resume and not (out / "last.pt").is_file():
         raise FileNotFoundError(out / "last.pt")
     if not a.resume and any((out / n).exists() for n in ("last.pt", "best.pt", "metrics.jsonl")):
         raise FileExistsError(f"Existing run in {out}; use --resume or another output root")
-    train_data = DistillationDataset(p["data_root"], p["teacher_root"], p["pairs"], a.teacher_mode)
+    train_data = DistillationDataset(p["data_root"], p["teacher_root"], p["pairs"], teacher_mode)
     val_data = ValidationDataset(p["data_root"])
     generator = torch.Generator().manual_seed(cfg["seed"])
     sampler = VideoShuffleSampler(train_data.records, generator)
@@ -231,7 +234,7 @@ def main():
             shutil.copyfile(out / "last.pt", out / "best.tmp")
             (out / "best.tmp").replace(out / "best.pt")
     (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-    print(f"{a.teacher_mode}: {len(train_data)} training pairs, {len(val_data)} GT validation instances; "
+    print(f"{teacher_mode}: {len(train_data)} training pairs, {len(val_data)} GT validation instances; "
           f"{sum(p.numel() for p in model.parameters() if p.requires_grad):,} trainable parameters", flush=True)
     for epoch in range(start, t["epochs"] + 1):
         tick = time.monotonic()

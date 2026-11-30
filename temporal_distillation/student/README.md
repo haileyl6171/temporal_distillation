@@ -5,7 +5,7 @@ This module runs the two experimental arms: EfficientViT-SAM-L0 with the mask
  prompt encoders stay frozen (including normalization statistics); there is no
  temporal input, feature loss, Dice loss, augmentation, or other student variant.
  Both arms share paired object/frame samples, GT boxes, pretrained initialization,
- seed, optimization budget and validation population. Only `--teacher-mode` changes.
+ seed, optimization budget and validation population. Only `teacher_mode` changes.
 
 ## 1. Environment (separate from SAM 3)
 
@@ -70,24 +70,15 @@ in temporary directories. They use a fake model for training and gradient checks
 
 ## 4. Train
 
-Edit `student/config.yaml` (under `temporal_distillation/`) or pass the path
-arguments below. All relative paths are resolved from the current working directory.
-The pairs file defaults to `student_pairs.jsonl` under the configured teacher root.
+Set `teacher_mode` to `image` or `video` in `config/student.yaml`. Edit its `paths`
+section to choose the data, teacher masks, pairs file, pretrained checkpoint, and
+output directory. Relative paths resolve from the repository root when you run
+the commands below there. When changing teacher data, set both `teacher_root` and
+`pairs` to the matching inputs. Use `--teacher-mode` to override the YAML for one run.
 
 ```bash
-python -m temporal_distillation.student.train \
-  --teacher-mode image \
-  --data-root /path/to/mosev1 \
-  --teacher-root /path/to/teacher_outputs \
-  --pretrained-checkpoint checkpoints/efficientvit_sam_l0.pt \
-  --output-root student_outputs
-
-python -m temporal_distillation.student.train \
-  --teacher-mode video \
-  --data-root /path/to/mosev1 \
-  --teacher-root /path/to/teacher_outputs \
-  --pretrained-checkpoint checkpoints/efficientvit_sam_l0.pt \
-  --output-root student_outputs
+python -m temporal_distillation.student.train
+python -m temporal_distillation.student.train --teacher-mode image
 ```
 
 Defaults: AdamW (lr 1e-4, weight decay 1e-4), 20 epochs, batch size 8, seed 42,
@@ -110,20 +101,18 @@ size are starting values; GPU memory, throughput and convergence remain untested
 ### SLURM (MIT cluster)
 
 Submit from the outer root after setting up `.venv` and initializing the
-EfficientViT submodule. Set paths in `student/config.yaml` or use the environment
-overrides below.
+EfficientViT submodule. The job reads `config/student.yaml` when it starts.
 
 ```bash
-export DATA_ROOT=/path/to/mosev1
-export TEACHER_ROOT=/path/to/teacher_outputs
-export CKPT="$(realpath checkpoints/efficientvit_sam_l0.pt)"
-export OUT_DIR=/path/to/student_outputs
+mkdir -p logs
+sbatch temporal_distillation/student/run_train.sbatch
 TEACHER_MODE=image sbatch temporal_distillation/student/run_train.sbatch
-TEACHER_MODE=video sbatch temporal_distillation/student/run_train.sbatch
 ```
 
 Pass a YAML path as the first argument after the script to select a different
-configuration. Use the same config for both teacher modes.
+configuration. `TEACHER_MODE`, `DATA_ROOT`, `TEACHER_ROOT`, `CKPT`, and `OUT_DIR`
+override the corresponding YAML values when set for the job. Use the same
+config for both teacher modes.
 
 The job uses the repository's `efficientvit/` checkout by default. For a shared
 cluster checkout, set `EFFICIENTVIT_ROOT` to its absolute path and use the revision

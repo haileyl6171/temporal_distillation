@@ -197,6 +197,7 @@ def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
     root, teacher, _ = prepared
     cfg = {
         "model": training.MODEL_NAME,
+        "teacher_mode": "video",
         "seed": 42,
         "training": {"learning_rate": 0.01, "weight_decay": 0.0, "mixed_precision": False},
         "paths": {"teacher_root": str(teacher)},
@@ -205,8 +206,8 @@ def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
     config.write_text(yaml.safe_dump(cfg))
     out = tmp_path / "runs"
     monkeypatch.setattr(Student, "from_pretrained", classmethod(lambda cls, _: cls(FakeSAM())))
-    for mode in ("image", "video"):
-        args = ["train", "--config", str(config), "--teacher-mode", mode,
+    for mode, override in (("video", []), ("image", ["--teacher-mode", "image"])):
+        args = ["train", "--config", str(config), *override,
                 "--data-root", str(root),
                 "--pretrained-checkpoint", str(tmp_path / "fake.pt"), "--output-root", str(out),
                 "--epochs", "1", "--batch-size", "2", "--num-workers", "0", "--device", "cpu"]
@@ -214,6 +215,7 @@ def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
         training.main()
         run = out / mode
         assert {p.name for p in run.iterdir()} == {"best.pt", "last.pt", "metrics.jsonl", "config.yaml"}
+        assert yaml.safe_load((run / "config.yaml").read_text())["teacher_mode"] == mode
         first = json.loads((run / "metrics.jsonl").read_text())
         assert first["epoch"] == 1 and first["val_count"] == 2 and first["is_best"]
         with pytest.raises(FileExistsError):

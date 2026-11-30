@@ -1,5 +1,5 @@
-# Paths are relative to the outer repository root (current working directory).
 model: efficientvit-sam-l0
+teacher_mode: image
 seed: 42
 training:
   epochs: 20
@@ -10,7 +10,7 @@ training:
   mixed_precision: true
 paths:
   data_root: mosev1
-  teacher_root: data/masks
-  pairs: data/pairs.jsonl  # defaults to student_pairs.jsonl under teacher_root
+  teacher_root: teacher_data/masks
+  pairs: teacher_data/pairs.jsonl
   pretrained_checkpoint: checkpoints/efficientvit_sam_l0.pt
-  output_root: student_outputs/video
+  output_root: student_outputs/run2
