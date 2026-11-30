@@ -94,12 +94,12 @@ SAM3=/path/to/sam3.pt
 
 ### Accuracy (all selected frames of the held-out `eval` split)
 
-In the teacher environment, generate missing held-out masks if necessary, then score them. `--final-eval` is separate from the existing training-pair evaluator; it never writes `student_pairs.jsonl` or `teacher_eval.json`.
+Use the SAM 3 environment to generate missing held-out masks. Score the saved masks with `.venv`. The `--final-eval` flag writes per-object held-out scores. Use `--write-pairs` to create training pairs.
 
 ```bash
 python temporal_distillation/teacher/generate.py --data-root "$DATA" \
   --out-dir "$TEACHER" --splits eval --prompts "$PROMPTS" --checkpoint "$SAM3"
-python temporal_distillation/teacher/evaluate_teacher.py --data-root "$DATA" \
+.venv/bin/python temporal_distillation/teacher/evaluate_teacher.py --data-root "$DATA" \
   --out-dir "$TEACHER" --final-eval
 ```
 
@@ -125,8 +125,9 @@ Teacher generation checks that video propagation returns every selected frame. I
 ### Engaging SLURM
 
 From the repo root on the Engaging login node, submit the jobs with `sbatch`.
-The teacher jobs use the `sam3` Conda environment. The student job uses `.venv`
-and the EfficientViT submodule, as in the training job.
+Both scoring jobs and the report job use `.venv`. Student scoring also uses the
+EfficientViT submodule. Teacher mask generation and teacher benchmarking use the
+`sam3` Conda environment.
 
 ```bash
 export DATA_ROOT=/path/to/prepared/mose
@@ -191,7 +192,7 @@ Both pipelines warm up on the first complete clip, synchronize CUDA around each 
 ### Aggregate
 
 ```bash
-python -m temporal_distillation.compare \
+.venv/bin/python -m temporal_distillation.compare \
   --results "$TEACHER"/teacher_*_eval.jsonl "$RESULTS"/student_*_eval.jsonl \
   --benchmarks "$RESULTS"/*_benchmark.json \
   --output "$RESULTS"/summary.json

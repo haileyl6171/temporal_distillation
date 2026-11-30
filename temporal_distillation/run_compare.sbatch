@@ -21,5 +21,4 @@ if [[ ${RUN_BENCHMARK:-0} == 1 ]]; then
     args+=(--benchmarks "$EVAL_OUT_DIR"/{teacher,student}_{image,video}_benchmark.json)
 fi
 
-module load miniforge
-srun conda run --no-capture-output -n sam3 python -m temporal_distillation.compare "${args[@]}"
+srun .venv/bin/python -m temporal_distillation.compare "${args[@]}"
