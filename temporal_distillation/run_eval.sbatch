@@ -33,6 +33,12 @@ try:
     teacher_format = settings.get("teacher_format", "raw")
     batch_size = settings.get("batch_size", 8)
     include_benchmarks = settings.get("include_benchmarks", False)
+    pretrained_checkpoint = settings.get("pretrained_checkpoint")
+    if pretrained_checkpoint is not None:
+        if not isinstance(pretrained_checkpoint, str) or not pretrained_checkpoint.strip():
+            raise ValueError("pretrained_checkpoint must be a nonempty path")
+        if not Path(pretrained_checkpoint).is_file():
+            raise ValueError(f"missing input file {pretrained_checkpoint}")
     if teacher_format not in ("raw", "packed"):
         raise ValueError("teacher_format must be raw or packed")
     if type(batch_size) is not int or batch_size < 1:
@@ -58,7 +64,8 @@ logs.mkdir(exist_ok=True)
 env = os.environ.copy()
 env.update({key.upper(): settings[key] for key in path_keys})
 env.update(REPO=str(Path.cwd()), TEACHER_FORMAT=teacher_format, BATCH_SIZE=str(batch_size),
-           RUN_BENCHMARK=str(int(include_benchmarks)))
+           RUN_BENCHMARK=str(int(include_benchmarks)),
+           PRETRAINED_CHECKPOINT=pretrained_checkpoint or "")
 
 def submit(label, script, *options):
     job = subprocess.check_output(

@@ -17,8 +17,11 @@ EVAL_OUT_DIR=${EVAL_OUT_DIR:-eval_outputs}
 teacher_results="$TEACHER_ROOT"
 if [[ ${TEACHER_FORMAT:-raw} == packed ]]; then teacher_results="$EVAL_OUT_DIR"; fi
 args=(--results "$teacher_results"/teacher_{image,video}_eval.jsonl
-      "$EVAL_OUT_DIR"/student_{image,video}_eval.jsonl
-      --output "$EVAL_OUT_DIR/summary.json")
+      "$EVAL_OUT_DIR"/student_{image,video}_eval.jsonl)
+if [[ -n ${PRETRAINED_CHECKPOINT:-} ]]; then
+    args+=("$EVAL_OUT_DIR/student_pretrained_eval.jsonl")
+fi
+args+=(--output "$EVAL_OUT_DIR/summary.json")
 if [[ ${RUN_BENCHMARK:-0} == 1 ]]; then
     args+=(--benchmarks "$EVAL_OUT_DIR"/{teacher,student}_{image,video}_benchmark.json)
 fi

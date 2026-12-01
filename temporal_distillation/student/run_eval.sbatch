@@ -30,3 +30,9 @@ for mode in image video; do
         --data-root "$DATA_ROOT" --model "$mode" --checkpoint "$STUDENT_ROOT/$mode/best.pt" \
         --out-dir "$EVAL_OUT_DIR" --batch-size "${BATCH_SIZE:-8}"
 done
+
+if [[ -n ${PRETRAINED_CHECKPOINT:-} ]]; then
+    srun .venv/bin/python -m temporal_distillation.student.evaluate \
+        --data-root "$DATA_ROOT" --model pretrained --pretrained-checkpoint "$PRETRAINED_CHECKPOINT" \
+        --out-dir "$EVAL_OUT_DIR" --batch-size "${BATCH_SIZE:-8}"
+fi
