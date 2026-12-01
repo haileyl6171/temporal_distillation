@@ -127,7 +127,10 @@ def save_checkpoint(path, model, optimizer, scaler, epoch, best, config, generat
 def restore_checkpoint(path, model, optimizer, scaler, config, generator):
     # Only load checkpoints produced by this trusted local training pipeline.
     state = torch.load(path, map_location="cpu", weights_only=False)
-    if state["config"] != config:
+    # Older checkpoints implicitly used the pretrained decoder.
+    saved_config = {"decoder_init": "pretrained", **state["config"]}
+    current_config = {"decoder_init": "pretrained", **config}
+    if saved_config != current_config:
         raise ValueError("Resume requires identical resolved configuration and teacher mode")
     model.sam.load_state_dict(state["model"])
     optimizer.load_state_dict(state["optimizer"])
@@ -162,6 +165,9 @@ def resolve_config(a):
     cfg["teacher_mode"] = a.teacher_mode or cfg.get("teacher_mode")
     if cfg["teacher_mode"] not in ("image", "video"):
         raise ValueError("Set teacher_mode to image or video in the YAML or pass --teacher-mode")
+    cfg.setdefault("decoder_init", "pretrained")
+    if cfg["decoder_init"] not in ("pretrained", "random"):
+        raise ValueError("Set decoder_init to pretrained or random")
     cfg["device"] = a.device
     if a.seed is not None:
         cfg["seed"] = a.seed
@@ -207,7 +213,8 @@ def main():
                        collate_fn=collate_samples)
     train_loader = DataLoader(train_data, sampler=sampler, **loader_args)
     val_loader = DataLoader(val_data, shuffle=False, **loader_args)
-    model = Student.from_pretrained(p["pretrained_checkpoint"]).to(device)
+    model = Student.from_pretrained(p["pretrained_checkpoint"],
+                                    decoder_init=cfg["decoder_init"]).to(device)
     optimizer = torch.optim.AdamW(model.sam.mask_decoder.parameters(), lr=t["learning_rate"],
                                   weight_decay=t["weight_decay"])
     scaler = torch.amp.GradScaler("cuda", enabled=amp)

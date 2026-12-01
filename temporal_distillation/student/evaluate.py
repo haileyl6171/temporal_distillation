@@ -61,6 +61,9 @@ def main():
     p.add_argument("--data-root", required=True)
     p.add_argument("--pretrained-checkpoint", help="original EfficientViT weights for the pretrained baseline")
     p.add_argument("--model", choices=("pretrained", "image", "video"), required=True)
+    p.add_argument("--decoder-init", choices=("pretrained", "random"), default="pretrained",
+                   help="decoder initialization for the pretrained checkpoint baseline")
+    p.add_argument("--seed", type=int, default=42, help="seed for random decoder initialization")
     p.add_argument("--checkpoint", help="trusted student best.pt, required for image/video")
     p.add_argument("--out-dir", required=True)
     p.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
@@ -70,17 +73,20 @@ def main():
     p.add_argument("--benchmark-only", action="store_true")
     p.add_argument("--max-videos", type=int, default=None, help="benchmark only; first N eval clips")
     a = p.parse_args()
-    if a.model == "pretrained" and (not a.pretrained_checkpoint or a.checkpoint):
-        p.error("--model pretrained requires --pretrained-checkpoint without --checkpoint")
-    if a.model != "pretrained" and not a.checkpoint:
+    baseline = a.model == "pretrained"
+    if baseline and (not a.pretrained_checkpoint or a.checkpoint):
+        p.error(f"--model {a.model} requires --pretrained-checkpoint without --checkpoint")
+    if not baseline and not a.checkpoint:
         p.error("--model image or video requires --checkpoint")
     if a.batch_size < 1 or a.num_workers < 0 or (a.max_videos is not None and (not a.benchmark_only or a.max_videos < 1)):
         p.error("Invalid batch size, workers or benchmark video limit")
     device = torch.device(a.device)
     amp = device.type == "cuda" and not a.no_amp
     name = f"student_{a.model}"
-    if a.model == "pretrained":
-        model = Student.from_pretrained(a.pretrained_checkpoint)
+    if baseline:
+        if a.decoder_init == "random":
+            torch.manual_seed(a.seed)
+        model = Student.from_pretrained(a.pretrained_checkpoint, decoder_init=a.decoder_init)
     else:
         state = torch.load(a.checkpoint, map_location="cpu", weights_only=False)
         if state["config"]["teacher_mode"] != a.model:

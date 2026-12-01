@@ -1,10 +1,10 @@
 # Minimal student distillation
 
 This module runs the two experimental arms: EfficientViT-SAM-L0 with the mask
- decoder fine-tuned on either SAM 3 image or video teacher masks. The image and
+ decoder trained on either SAM 3 image or video teacher masks. The image and
  prompt encoders stay frozen (including normalization statistics); there is no
  temporal input, feature loss, Dice loss, augmentation, or other student variant.
- Both arms share paired object/frame samples, GT boxes, pretrained initialization,
+ Both arms share paired object/frame samples, GT boxes, decoder initialization,
  seed, optimization budget and validation population. Only `teacher_mode` changes.
 
 ## 1. Environment (separate from SAM 3)
@@ -121,6 +121,32 @@ pinned by the submodule.
 The script requests one L40S on `mit_normal_gpu`, 8 CPUs, 64 GB host RAM, and six
 hours. It activates `.venv`, checks CUDA, and launches training with `srun`.
 `BATCH_SIZE`, `EPOCHS`, `REPO`, and `RESUME=1` can be set in the job environment.
+
+### Decoder initialization ablation
+
+`decoder_init` defaults to `pretrained` (including the intermediate checkpoint
+configuration). Set it to `random` to retain the checkpoint's frozen image and
+prompt encoders but replace the entire mask decoder with a fresh upstream
+L0 decoder before optimizer construction. This is decoder-only training from
+scratch, not full-model training from scratch. The same seed initializes both
+arms; keep all other settings identical. The scratch configs use separate
+output directories and the same initial 20-epoch budget as `config/student.yaml`.
+
+```bash
+TEACHER_MODE=image sbatch temporal_distillation/student/run_train.sbatch config/student_scratch.yaml
+TEACHER_MODE=video sbatch temporal_distillation/student/run_train.sbatch config/student_scratch.yaml
+# After both jobs finish:
+sbatch temporal_distillation/run_eval.sbatch config/eval_scratch.yaml
+```
+
+For local training, pass `--config config/student_scratch.yaml --teacher-mode image`
+(or `video`) to `python -m temporal_distillation.student.train`. No new teacher
+predictions are needed. Scratch evaluation scores both trained students, both
+teachers, and one L0 checkpoint baseline. In the evaluation YAML, set
+`pretrained_decoder_init: random` to score the checkpoint's encoders with an
+untrained decoder initialized with seed 42. Set it to `pretrained` to score the
+checkpoint's original decoder. Both settings write `student_pretrained_eval.jsonl`.
+Compare image and video within each initialization setting on the same eval split.
 
 ## 5. Outputs and resuming
 

@@ -1,4 +1,4 @@
-"""Differentiable box-prompted EfficientViT-SAM-L0, decoder-only fine-tuning."""
+"""Differentiable box-prompted EfficientViT-SAM-L0, decoder-only training."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -29,12 +29,20 @@ class Student(nn.Module):
         self.train(True)
 
     @classmethod
-    def from_pretrained(cls, checkpoint):
+    def from_pretrained(cls, checkpoint, decoder_init="pretrained"):
+        if decoder_init not in ("pretrained", "random"):
+            raise ValueError(f"Invalid decoder_init: {decoder_init}")
         if not Path(checkpoint).is_file():
             raise FileNotFoundError(checkpoint)
         from efficientvit.sam_model_zoo import create_efficientvit_sam_model
-        return cls(create_efficientvit_sam_model(MODEL_NAME, pretrained=True,
-                                                 weight_url=str(checkpoint)))
+        sam = create_efficientvit_sam_model(MODEL_NAME, pretrained=True,
+                                            weight_url=str(checkpoint))
+        if decoder_init == "random":
+            # Construct a fresh decoder, including embeddings and all nested layers.
+            sam.mask_decoder = create_efficientvit_sam_model(
+                MODEL_NAME, pretrained=False
+            ).mask_decoder
+        return cls(sam)
 
     def train(self, mode=True):
         super().train(mode)

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+from types import ModuleType
 
 import numpy as np
 from PIL import Image
@@ -128,6 +129,61 @@ class FakeSAM(nn.Module):
         return F.interpolate(masks, original_size, mode="bilinear", align_corners=False)
 
 
+@pytest.fixture
+def fake_model_zoo(monkeypatch, tmp_path):
+    checkpoint = tmp_path / "pretrained.pt"
+    checkpoint.touch()
+    calls = []
+
+    def create_model(name, *, pretrained, weight_url=None):
+        assert name == "efficientvit-sam-l0"
+        calls.append(pretrained)
+        model = FakeSAM()
+        with torch.no_grad():
+            if pretrained:
+                assert weight_url == str(checkpoint)
+                for param in model.parameters():
+                    param.fill_(3)
+            else:
+                assert weight_url is None
+                for param in model.parameters():
+                    param.uniform_(-1, 1)
+        return model
+
+    zoo = ModuleType("efficientvit.sam_model_zoo")
+    zoo.create_efficientvit_sam_model = create_model
+    monkeypatch.setitem(sys.modules, zoo.__name__, zoo)
+    return checkpoint, calls
+
+
+def test_decoder_initialization(fake_model_zoo):
+    checkpoint, calls = fake_model_zoo
+    pretrained = Student.from_pretrained(checkpoint)
+    assert calls == [True]
+    seed_all(42)
+    a = Student.from_pretrained(checkpoint, decoder_init="random")
+    seed_all(42)
+    b = Student.from_pretrained(checkpoint, decoder_init="random")
+    seed_all(43)
+    c = Student.from_pretrained(checkpoint, decoder_init="random")
+    assert calls == [True, True, False, True, False, True, False]
+    for name, param in a.sam.named_parameters():
+        original = dict(pretrained.sam.named_parameters())[name]
+        same_seed = dict(b.sam.named_parameters())[name]
+        different_seed = dict(c.sam.named_parameters())[name]
+        assert torch.equal(param, same_seed)
+        if name.startswith("mask_decoder."):
+            assert param.requires_grad and not torch.equal(param, original)
+            assert not torch.equal(param, different_seed)
+        else:
+            assert not param.requires_grad and torch.equal(param, original)
+            assert torch.equal(param, different_seed)
+    assert not a.sam.image_encoder.training and not a.sam.prompt_encoder.training
+    assert a.sam.mask_decoder.training
+    with pytest.raises(ValueError, match="decoder_init"):
+        Student.from_pretrained(checkpoint, decoder_init="invalid")
+
+
 def test_gradient_and_overfit():
     model = Student(FakeSAM())
     model.train()
@@ -182,7 +238,10 @@ def test_checkpoint_and_validation(prepared, tmp_path):
     expected_order = torch.randperm(10, generator=gen)
     with torch.no_grad():
         next(model.sam.mask_decoder.parameters()).add_(1)
-    start, best, last_metrics = restore_checkpoint(p, model, optimizer, scaler, cfg, gen)
+    # A legacy checkpoint can resume with the new explicit pretrained default.
+    start, best, last_metrics = restore_checkpoint(
+        p, model, optimizer, scaler, dict(cfg, decoder_init="pretrained"), gen
+    )
     assert start == 2 and best == metrics["val_iou"]
     assert last_metrics == dict(epoch=1, **metrics)
     assert torch.equal(torch.randperm(10, generator=gen), expected_order)
@@ -190,9 +249,12 @@ def test_checkpoint_and_validation(prepared, tmp_path):
         torch.testing.assert_close(v, expected[k])
     with pytest.raises(ValueError, match="identical"):
         restore_checkpoint(p, model, optimizer, scaler, {"teacher_mode": "image"}, gen)
+    with pytest.raises(ValueError, match="identical"):
+        restore_checkpoint(p, model, optimizer, scaler, dict(cfg, decoder_init="random"), gen)
 
 
-def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
+@pytest.mark.parametrize("decoder_init", [None, "random"])
+def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch, fake_model_zoo, decoder_init):
     from temporal_distillation.student import train as training
     root, teacher, _ = prepared
     cfg = {
@@ -202,20 +264,25 @@ def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
         "training": {"learning_rate": 0.01, "weight_decay": 0.0, "mixed_precision": False},
         "paths": {"teacher_root": str(teacher)},
     }
+    if decoder_init is not None:
+        cfg["decoder_init"] = decoder_init
     config = tmp_path / "config.yaml"
     config.write_text(yaml.safe_dump(cfg))
     out = tmp_path / "runs"
-    monkeypatch.setattr(Student, "from_pretrained", classmethod(lambda cls, _: cls(FakeSAM())))
+    checkpoint, calls = fake_model_zoo
     for mode, override in (("video", []), ("image", ["--teacher-mode", "image"])):
         args = ["train", "--config", str(config), *override,
                 "--data-root", str(root),
-                "--pretrained-checkpoint", str(tmp_path / "fake.pt"), "--output-root", str(out),
+                "--pretrained-checkpoint", str(checkpoint), "--output-root", str(out),
                 "--epochs", "1", "--batch-size", "2", "--num-workers", "0", "--device", "cpu"]
         monkeypatch.setattr(sys, "argv", args)
         training.main()
         run = out / mode
         assert {p.name for p in run.iterdir()} == {"best.pt", "last.pt", "metrics.jsonl", "config.yaml"}
-        assert yaml.safe_load((run / "config.yaml").read_text())["teacher_mode"] == mode
+        resolved = yaml.safe_load((run / "config.yaml").read_text())
+        assert resolved["teacher_mode"] == mode
+        assert resolved["decoder_init"] == (decoder_init or "pretrained")
+        assert calls[-1] == (decoder_init != "random")
         first = json.loads((run / "metrics.jsonl").read_text())
         assert first["epoch"] == 1 and first["val_count"] == 2 and first["is_best"]
         with pytest.raises(FileExistsError):
@@ -226,14 +293,12 @@ def test_training_entrypoint_both_arms(prepared, tmp_path, monkeypatch):
 
 
 def test_final_evaluation_and_benchmark(prepared, tmp_path, monkeypatch):
-    from types import ModuleType
-
     from temporal_distillation.student import evaluate
     from temporal_distillation.metrics import summarize
 
     root, _, _ = prepared
     checkpoint = tmp_path / "best.pt"
-    torch.save(dict(model=FakeSAM().state_dict(), config={"teacher_mode": "image"}), checkpoint)
+    torch.save(dict(model=FakeSAM().state_dict(), config={"teacher_mode": "image", "decoder_init": "random"}), checkpoint)
 
     def create_model(name, *, pretrained):
         assert name == "efficientvit-sam-l0" and pretrained is False
@@ -260,3 +325,28 @@ def test_final_evaluation_and_benchmark(prepared, tmp_path, monkeypatch):
     bench = json.loads((out / "student_image_benchmark.json").read_text())
     assert bench["frames"] == 1 and bench["videos"][0]["prompts"] == 2
     assert bench["peak_gpu_memory_mib"] is None
+
+
+@pytest.mark.parametrize("decoder_init, expected_calls", [
+    ("pretrained", [True]),
+    ("random", [True, False]),
+])
+def test_pretrained_baseline_decoder_init(
+    prepared, tmp_path, monkeypatch, fake_model_zoo, decoder_init, expected_calls
+):
+    from temporal_distillation.student import evaluate
+
+    root, _, _ = prepared
+    checkpoint, calls = fake_model_zoo
+    args = ["evaluate", "--data-root", str(root), "--model", "pretrained",
+            "--pretrained-checkpoint", str(checkpoint), "--decoder-init", decoder_init,
+            "--out-dir", str(tmp_path), "--device", "cpu"]
+    monkeypatch.setattr(sys, "argv", args)
+    evaluate.main()
+    assert calls == expected_calls
+
+    result, = tmp_path.glob("*_eval.jsonl")
+    assert result.name == "student_pretrained_eval.jsonl"
+    rows = [json.loads(line) for line in result.read_text().splitlines()]
+    assert len(rows) == 2
+    assert {row["model"] for row in rows} == {"student_pretrained"}

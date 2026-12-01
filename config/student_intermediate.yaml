@@ -1,8 +1,8 @@
 model: efficientvit-sam-l0
-teacher_mode: image
+teacher_mode: video
 seed: 42
 training:
-  epochs: 20
+  epochs: 30
   batch_size: 8
   num_workers: 4
   learning_rate: 0.0001

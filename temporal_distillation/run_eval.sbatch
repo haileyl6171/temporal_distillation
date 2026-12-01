@@ -11,7 +11,7 @@
 set -euo pipefail
 
 cd "$SLURM_SUBMIT_DIR"
-.venv/bin/python - "${1:-config/eval.yaml}" <<'PY'
+.venv/bin/python - "${1:-config/eval_intermediate.yaml}" <<'PY'
 import os
 from pathlib import Path
 import subprocess
@@ -33,6 +33,7 @@ try:
     teacher_format = settings.get("teacher_format", "raw")
     batch_size = settings.get("batch_size", 8)
     include_benchmarks = settings.get("include_benchmarks", False)
+    pretrained_decoder_init = settings.get("pretrained_decoder_init", "pretrained")
     pretrained_checkpoint = settings.get("pretrained_checkpoint")
     if pretrained_checkpoint is not None:
         if not isinstance(pretrained_checkpoint, str) or not pretrained_checkpoint.strip():
@@ -45,6 +46,10 @@ try:
         raise ValueError("batch_size must be a positive integer")
     if type(include_benchmarks) is not bool:
         raise ValueError("include_benchmarks must be true or false")
+    if pretrained_decoder_init not in ("pretrained", "random"):
+        raise ValueError("pretrained_decoder_init must be pretrained or random")
+    if pretrained_decoder_init == "random" and pretrained_checkpoint is None:
+        raise ValueError("random pretrained_decoder_init requires pretrained_checkpoint")
 
     data_root, student_root, teacher_root, out = (Path(settings[key]) for key in path_keys)
     for path in (data_root / "manifest.json", student_root / "image/best.pt", student_root / "video/best.pt"):
@@ -65,6 +70,7 @@ env = os.environ.copy()
 env.update({key.upper(): settings[key] for key in path_keys})
 env.update(REPO=str(Path.cwd()), TEACHER_FORMAT=teacher_format, BATCH_SIZE=str(batch_size),
            RUN_BENCHMARK=str(int(include_benchmarks)),
+           PRETRAINED_DECODER_INIT=pretrained_decoder_init,
            PRETRAINED_CHECKPOINT=pretrained_checkpoint or "")
 
 def submit(label, script, *options):

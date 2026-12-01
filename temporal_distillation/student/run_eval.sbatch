@@ -34,5 +34,6 @@ done
 if [[ -n ${PRETRAINED_CHECKPOINT:-} ]]; then
     srun .venv/bin/python -m temporal_distillation.student.evaluate \
         --data-root "$DATA_ROOT" --model pretrained --pretrained-checkpoint "$PRETRAINED_CHECKPOINT" \
+        --decoder-init "${PRETRAINED_DECODER_INIT:-pretrained}" \
         --out-dir "$EVAL_OUT_DIR" --batch-size "${BATCH_SIZE:-8}"
 fi
