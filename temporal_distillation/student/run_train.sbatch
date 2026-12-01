@@ -14,7 +14,7 @@ set -euo pipefail
 
 # Submit from the repository root.
 cd "${REPO:-$SLURM_SUBMIT_DIR}"
-CONFIG=${1:-config/student.yaml}
+CONFIG=${1:-config/student_intermediate.yaml}
 
 if [[ ! -f .venv/bin/activate || ! -x .venv/bin/python ]]; then
     printf 'Create .venv and install the student requirements on the cluster before submitting.\n' >&2
