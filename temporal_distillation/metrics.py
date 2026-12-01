@@ -33,8 +33,12 @@ def summarize(rows):
     result = {}
     for name in ("overall", *BINS):
         group = rows if name == "overall" else [r for r in rows if r["bin"] == name]
-        result[name] = dict(count=len(group), **{
-            metric: float(np.mean([r[metric] for r in group])) if group else None
-            for metric in ("iou", "boundary_f1")
-        })
+        stats = {"count": len(group)}
+        for metric in ("iou", "boundary_f1"):
+            values = [row[metric] for row in group]
+            stats[metric] = float(np.mean(values)) if values else None
+            stats[f"{metric}_std"] = (
+                float(np.std(values, ddof=1)) if len(values) > 1 else None
+            )
+        result[name] = stats
     return result

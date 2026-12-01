@@ -62,15 +62,22 @@ def markdown_report(report):
     def fmt(value):
         return "—" if value is None else f"{value:.4f}"
 
+    def fmt_accuracy(stats, metric):
+        mean = fmt(stats[metric])
+        std = stats.get(f"{metric}_std")
+        return mean if std is None else f"{mean} ± {fmt(std)}"
+
     lines = ["# Held-out evaluation", "", "## Segmentation accuracy", "",
+             "Scores are shown as mean ± sample standard deviation where available.", "",
              "| Model | mIoU | Boundary F1 | Low IoU | Medium IoU | High IoU |",
              "|---|---:|---:|---:|---:|---:|"]
     for name in MODELS:
         if name in report["accuracy"]:
             r = report["accuracy"][name]
-            values = [r["overall"]["iou"], r["overall"]["boundary_f1"],
-                      *(r[b]["iou"] for b in ("low", "medium", "high"))]
-            lines.append("| " + " | ".join([name, *map(fmt, values)]) + " |")
+            values = [fmt_accuracy(r["overall"], "iou"),
+                      fmt_accuracy(r["overall"], "boundary_f1"),
+                      *(fmt_accuracy(r[b], "iou") for b in ("low", "medium", "high"))]
+            lines.append("| " + " | ".join([name, *values]) + " |")
     for name, protocol in report.get("teacher_matching", {}).items():
         lines += ["", f"`{name}` uses {protocol}."]
     lines += ["", "## IoU improvement (video minus image)", "",
