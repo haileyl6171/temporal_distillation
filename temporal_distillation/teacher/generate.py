@@ -19,6 +19,7 @@ import sys
 import time
 import traceback
 from collections import Counter
+from pathlib import Path
 from typing import Dict, List
 
 import numpy as np
@@ -48,6 +49,8 @@ def parse_args():
     p.add_argument("--num-shards", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_COUNT", 1)))
     p.add_argument("--shard-index", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)))
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--benchmark-only", action="store_true",
+                   help="benchmark one mode on full eval clips, without saving masks")
     return p.parse_args()
 
 
@@ -94,6 +97,8 @@ def run_video(teacher, args, video: str, mode: str, prompts: List[str], selected
         frame_dir = os.path.join(args.data_root, "JPEGImages", video)
         for pi, pr in enumerate(prompts):
             per_frame: Dict[int, List[dict]] = teacher.predict_video(video, frame_dir, names, pr, hw)
+            if not keep <= per_frame.keys():
+                raise ValueError(f"Missing video prediction frames: {video}/{pr}")
             for f, dets in per_frame.items():
                 if f not in keep:
                     continue
@@ -102,9 +107,46 @@ def run_video(teacher, args, video: str, mode: str, prompts: List[str], selected
     return stack(mode, names, hw, rows, prompts)
 
 
+def benchmark_teacher(teacher, args, videos, prompts):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from temporal_distillation.benchmark import measure, summarize_benchmark
+    import torch
+
+    mode = args.modes[0]
+    device = "cuda:0" if args.teacher == "sam3" else "cpu"
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError("Real teacher benchmark requires CUDA")
+    rows = []
+    try:
+        for i, video in enumerate(videos):
+            def run():
+                run_video(teacher, args, video, mode, prompts[video], selected=None)
+            if i == 0:
+                run()  # loads the lazy model and warms up the entire pipeline
+            rows.append(dict(video=video, frames=len(io.frame_names(args.data_root, video)),
+                             prompts=len(prompts[video]), **measure(run, device)))
+    finally:
+        if hasattr(teacher, "close"):
+            teacher.close()
+    report = dict(model=f"teacher_{mode}", teacher=args.teacher,
+                  gpu=torch.cuda.get_device_name(0) if device.startswith("cuda") else "cpu",
+                  precision="adapter defaults (image bf16 autocast; video SAM 3 defaults)" if args.teacher == "sam3" else "fake",
+                  videos=rows, **summarize_benchmark(rows))
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"teacher_{mode}_benchmark.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+
+
 def main():
     args = parse_args()
     manifest = io.Manifest(args.data_root)
+    if args.benchmark_only:
+        if (not manifest.ok or args.splits not in (None, ["eval"]) or args.split_file
+                or len(args.modes) != 1 or args.num_shards != 1 or args.shard_index != 0
+                or (args.max_videos is not None and args.max_videos < 1)):
+            raise ValueError("Benchmark requires one mode, unsharded manifest eval clips")
+        args.splits = ["eval"]
     if manifest.ok and not args.split_file:
         videos = manifest.video_ids(args.splits)
     else:
@@ -120,6 +162,9 @@ def main():
     else:
         from sam3_adapter import Sam3Teacher
         teacher = Sam3Teacher(args.checkpoint, args.score_thr)
+
+    if args.benchmark_only:
+        return benchmark_teacher(teacher, args, videos, prompts)
 
     os.makedirs(args.out_dir, exist_ok=True)
     with open(os.path.join(args.out_dir, "prompts_used.json"), "a") as f:

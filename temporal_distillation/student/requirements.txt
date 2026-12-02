@@ -1,0 +1,26 @@
+# Install a compatible torch/torchvision build for your CUDA driver first.
+torch>=2.3
+torchvision
+numpy
+Pillow
+opencv-python
+PyYAML
+pytest
+# Upstream EfficientViT runtime imports
+# Initialize the EfficientViT submodule and add it to PYTHONPATH (see README).
+timm
+einops
+torchmetrics
+torchprofile
+scipy
+tqdm
+huggingface-hub
+omegaconf
+matplotlib
+pycocotools
+ipdb
+# Imported eagerly by EfficientViT's export utilities, even during training.
+onnx
+onnxsim
+onnxruntime
+segment_anything @ git+https://github.com/facebookresearch/segment-anything.git@dca509fe793f601edb92606367a655c15ac00fdf

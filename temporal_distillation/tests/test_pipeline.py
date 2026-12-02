@@ -343,3 +343,60 @@ def test_overlay_writes_image(dataset, tmp_path):
     from PIL import Image as PILImage
     w, h = PILImage.open(img).size
     assert w == 3 * 560 and h > 0
+
+
+def test_final_teacher_eval_and_benchmark(tmp_path):
+    root = str(tmp_path / "mose")
+    os.makedirs(root)
+    make_dataset(root, n_frames=4)
+    add_manifest(root, n_frames=4)
+    out = str(tmp_path / "out")
+    gen = [os.path.join(TEACHER, "generate.py"), "--data-root", root, "--out-dir", out, "--teacher", "fake"]
+    run(gen + ["--splits", "eval"])
+    pred = io.VideoPredictions("image", io.frame_names(root, "vid1"), (H, W), np.array([0]),
+                              np.array([1]), np.array([0]), np.array([.9]), np.zeros((1, 4)),
+                              rect(8, 4, 28, 9)[None], "binary", ["object"])
+    pred.save(io.pred_path(out, "image", "vid1"))
+    cmd = [os.path.join(TEACHER, "evaluate_teacher.py"), "--data-root", root, "--out-dir", out, "--final-eval"]
+    run(cmd)
+    rows = [json.loads(l) for l in open(os.path.join(out, "teacher_image_eval.jsonl"))]
+    assert len(rows) == 4 and {r["video"] for r in rows} == {"vid1"}
+    assert rows[0]["iou"] == pytest.approx(5/24)
+    assert all(r["iou"] == r["boundary_f1"] == 0 for r in rows[1:])
+    assert not os.path.exists(os.path.join(out, "student_pairs.jsonl"))
+    run(gen + ["--benchmark-only", "--modes", "image", "--max-videos", "1"])
+    report = json.load(open(os.path.join(out, "teacher_image_benchmark.json")))
+    assert report["frames"] == 4 and report["peak_gpu_memory_mib"] is None
+    os.unlink(io.pred_path(out, "video", "vid1"))
+    result = subprocess.run([sys.executable] + cmd, capture_output=True, text=True)
+    assert result.returncode != 0 and "FileNotFoundError" in result.stderr
+
+
+def test_final_teacher_eval_packed(tmp_path):
+    root, archive, out = tmp_path / "mose", tmp_path / "archive", tmp_path / "out"
+    make_dataset(root, n_frames=4)
+    add_manifest(root, n_frames=4)
+    (archive / "masks").mkdir(parents=True)
+    bundle = archive / "masks" / "vid1.npz"
+    frames = ["00002", "00002", "00000", "00000"]
+    gids = [2, 1, 2, 1]
+    masks = [io.read_gt_ids(root, "vid1", frame) == gid for frame, gid in zip(frames, gids)]
+    packed = np.packbits(np.reshape(masks, (4, -1)), axis=1)
+    data = dict(frame=frames, gt_id=gids, image_mask=packed, video_mask=packed,
+                matched_image=[True] * 4, matched_video=[False, True, True, True])
+    np.savez(bundle, hw=[H, W], **data)
+
+    cmd = [os.path.join(TEACHER, "evaluate_teacher.py"), "--data-root", str(root),
+           "--out-dir", str(out), "--final-eval", "--packed-root", str(archive)]
+    run(cmd)
+    for mode, expected in (("image", 1.0), ("video", 0.0)):
+        rows = [json.loads(line) for line in (out / f"teacher_{mode}_eval.jsonl").read_text().splitlines()]
+        assert len(rows) == 4
+        assert rows[0] == dict(model=f"teacher_{mode}", video="vid1", frame="00002", gt_id=2,
+                               bin="high", matching_protocol="archived assignments",
+                               iou=expected, boundary_f1=expected)
+        assert all(r["iou"] == r["boundary_f1"] == 1 for r in rows[1:])
+
+    np.savez(bundle, hw=[H, W], **{name: values[:-1] for name, values in data.items()})
+    result = subprocess.run([sys.executable] + cmd, capture_output=True, text=True)
+    assert result.returncode != 0 and "Packed rows do not match held-out GT objects" in result.stderr

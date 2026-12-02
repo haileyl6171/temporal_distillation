@@ -77,3 +77,135 @@ python -m temporal_distillation.build_mose prepare temporal_distillation/data/MO
 The output contains `manifest.json`, `JPEGImages/<video_id>`, and `Annotations/<video_id>`. The manifest stores the split, the saved frame IDs, and the score records for every frame in each selected video.
 
 If rebuilding from the official archive, compare the video IDs, split membership, and saved frame IDs against the committed manifest before comparing predictions across runs.
+
+## Final evaluation
+
+Run from the outer repository root, using the teacher and student environments described in their READMEs. No new dependencies or changes to training/checkpoint selection are needed.
+
+```bash
+DATA=/path/to/prepared/mose
+TEACHER=/path/to/teacher_outputs
+STUDENT=/path/to/student_outputs
+PRETRAINED=/path/to/efficientvit_sam_l0.pt
+RESULTS=eval_outputs
+PROMPTS=temporal_distillation/manifests/prompts_mose.json
+SAM3=/path/to/sam3.pt
+```
+
+### Accuracy (all selected frames of the held-out `eval` split)
+
+Use the SAM 3 environment to generate missing held-out masks. Score the saved masks with `.venv`. The `--final-eval` flag writes per-object held-out scores. Use `--write-pairs` to create training pairs.
+
+```bash
+python temporal_distillation/teacher/generate.py --data-root "$DATA" \
+  --out-dir "$TEACHER" --splits eval --prompts "$PROMPTS" --checkpoint "$SAM3"
+.venv/bin/python temporal_distillation/teacher/evaluate_teacher.py --data-root "$DATA" \
+  --out-dir "$TEACHER" --final-eval
+```
+
+In the student environment, add the EfficientViT submodule to `PYTHONPATH`.
+Each trained student loads its complete model state from `best.pt`. The optional
+pretrained baseline uses the original EfficientViT weights.
+
+```bash
+export PYTHONPATH="$PWD/efficientvit${PYTHONPATH:+:$PYTHONPATH}"
+for mode in image video; do
+  python -m temporal_distillation.student.evaluate --data-root "$DATA" \
+    --model "$mode" --checkpoint "$STUDENT/$mode/best.pt" --out-dir "$RESULTS"
+done
+# Optional, recommended: original student before distillation.
+python -m temporal_distillation.student.evaluate --data-root "$DATA" \
+  --pretrained-checkpoint "$PRETRAINED" --model pretrained --out-dir "$RESULTS"
+```
+
+Each model writes a `*_eval.jsonl` file, one row per visible GT object in each selected frame. Final teacher evaluation requires both modes for every eval video. With raw detections, it uses one-to-one IoU matching and retains every positive-overlap assignment. Unmatched GT objects score zero. Students use GT boxes and all GT objects, not just teacher-matched pairs. Boundary F1 uses inner mask contours and a tolerance of 0.8% of the image diagonal, rounded up to a minimum of one pixel; it is not the exact DAVIS implementation. Occlusion bins retain the existing frame-level definition. These are GT-object segmentation scores, not detection precision scores.
+
+Teacher generation checks that video propagation returns every selected frame. If older eval outputs may have missing frames, regenerate both eval modes with `--overwrite`. Saved masks record detections only, so the evaluator treats frames with no saved detections as misses.
+
+Use `.venv` to score saved assignments from a packed teacher archive such as `teacher_full_eval`.
+
+```bash
+.venv/bin/python temporal_distillation/teacher/evaluate_teacher.py --final-eval \
+  --data-root mosev1 --packed-root teacher_full_eval --out-dir eval_outputs/run2
+```
+
+The archive stores both modes in `masks/<video>.npz`. Point `compare.py` at the two teacher JSONL files in `--out-dir`. The report labels these scores as archived assignments. Raw-detection evaluation can retain positive-overlap matches that the archive omitted.
+
+### Engaging SLURM
+
+From the repo root on the Engaging login node, submit the complete accuracy evaluation.
+
+```bash
+sbatch temporal_distillation/run_eval.sbatch
+```
+
+The launcher reads [config/eval.yaml](config/eval.yaml), which defaults to `mosev1`,
+`student_outputs/run2`, and the packed `teacher_full_eval` archive. Edit that file
+or pass another YAML config as the first argument to the script. The launcher saves
+a copy of the config in `logs/` and logs the three job IDs to `slurm-<jobid>.out`.
+The CPU teacher job and GPU student job can run in parallel. After both succeed,
+the summary job writes `summary.json` and `summary.md` under `eval_out_dir`, which
+defaults to `eval_outputs/run2`. The launcher and all three jobs use `.venv`, and
+the student job also uses the EfficientViT submodule.
+
+To evaluate raw teacher detections, set `teacher_format: raw` and point `teacher_root`
+at the directory containing `image/` and `video/`. If the detections still need
+generation, use the `sam3` Conda environment or submit the existing generation array
+job, then submit the evaluation launcher after it succeeds.
+
+```bash
+REPO="$PWD/temporal_distillation" DATA_ROOT="$PWD/mosev1" \
+  OUT_DIR=/path/to/teacher_outputs CKPT=/path/to/sam3.pt \
+  PROMPTS="$PWD/temporal_distillation/manifests/prompts_mose.json" SPLIT_FILE= \
+  EXTRA_ARGS="--splits eval" sbatch --array=0-3 temporal_distillation/teacher/run_array.sbatch
+```
+
+### Efficiency (optional separate run, no predictions saved)
+
+On Engaging, submit the single-GPU benchmark with the same dataset, checkpoint
+and output paths as in the evaluation config.
+It defaults to three clips. Set `BENCHMARK_VIDEOS=40` for the full MOSE eval split.
+Set `include_benchmarks: true` in the eval config to include existing benchmark
+JSON files in a new evaluation summary. To update a report from existing accuracy
+scores, use the aggregate command below.
+
+```bash
+DATA_ROOT="$PWD/mosev1" STUDENT_ROOT="$PWD/student_outputs/run2" \
+  EVAL_OUT_DIR="$PWD/eval_outputs/run2" SAM3_CKPT=/path/to/sam3.pt \
+  sbatch temporal_distillation/run_benchmark.sbatch
+```
+
+Use the same GPU model and full video sequences for each model. For a quick benchmark use the first 3 sorted eval clips in every command; remove `--max-videos 3` everywhere to use the full eval split. Run each command in a fresh process on one visible GPU, without SLURM array sharding. In the teacher environment:
+
+```bash
+for mode in image video; do
+  python temporal_distillation/teacher/generate.py --data-root "$DATA" \
+    --out-dir "$RESULTS" --prompts "$PROMPTS" --checkpoint "$SAM3" \
+    --modes "$mode" --benchmark-only --max-videos 3
+done
+```
+
+In the student environment:
+
+```bash
+for mode in image video; do
+  python -m temporal_distillation.student.evaluate --data-root "$DATA" \
+    --model "$mode" --checkpoint "$STUDENT/$mode/best.pt" --out-dir "$RESULTS" \
+    --benchmark-only --max-videos 3
+done
+```
+
+Both pipelines warm up on the first complete clip, synchronize CUDA around each measured clip, and exclude model initialization, GT prompt preparation, metrics, and prediction file writes. They include input reading, preprocessing, prompts, model inference and CPU output handling (teacher additionally stacks its returned masks). Video session creation/cleanup is timed. Students process all GT boxes for each frame using the existing model forward (which repeats image encoding per object); frames without boxes are read but need no forward pass. Teacher text prompts and student GT-box prompts are different workloads, and precisions may differ; these are pipeline comparisons, not matched model-kernel benchmarks. Latency is amortized clip time per frame, not interactive or first-frame latency. Peak GPU memory is the maximum PyTorch allocated memory in the measuring process (including weights); it excludes allocator reservations, non-PyTorch allocations, and any other process. Verify SAM 3 uses the measuring GPU/process before interpreting its memory. CPU smoke runs report null for GPU memory. The old `timing.jsonl` remains unchanged and is not used for benchmarking.
+
+### Aggregate
+
+```bash
+.venv/bin/python -m temporal_distillation.compare \
+  --results "$TEACHER"/teacher_*_eval.jsonl "$RESULTS"/student_*_eval.jsonl \
+  --benchmarks "$RESULTS"/*_benchmark.json \
+  --output "$RESULTS"/summary.json
+```
+
+Omit the `--benchmarks` line if not benchmarking. The aggregator checks identical object-frame keys and occlusion bins across models; benchmark reports must share the same GPU name and clip list/frame counts. It reports overall and per-bin IoU, boundary F1, sample counts, teacher/student video-minus-image IoU differences, and optional efficiency metrics. It also writes a Markdown results table beside the JSON. Missing bins are null. Results from fake models are for tests only.
+
+Run tests with `python -m pytest -q temporal_distillation/tests`.

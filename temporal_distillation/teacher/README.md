@@ -11,11 +11,15 @@ Student prompts are GT boxes (derived from GT masks), identical in both arms; on
 | `io_utils.py` | MOSE reading, GT boxes, saving/loading teacher outputs (`.npz`) |
 | `matching.py` | Hungarian matching of teacher instances to GT objects; coverage / IoU |
 | `sam3_adapter.py` | the only file that calls SAM 3 (**untested against the real model**) + `FakeTeacher` |
-| `generate.py` | resumable, shardable generation |
-| `evaluate_teacher.py` | per-mode / per-occlusion-bin coverage and IoU, mode disagreement, student pairs |
+| `generate.py` | resumable, shardable generation and optional full-clip inference benchmarking |
+| `evaluate_teacher.py` | coverage, IoU, mode disagreement, student pairs, and held-out mask scoring |
 | `make_prompts.py` | text prompts per video: CLIP zero-shot labels of each GT object over the 36 MOSE categories (MOSE v1 has no category names) |
 | `inspect_sam3.py` | print SAM 3's actual output keys, shapes and value ranges on one clip |
 | `run_array.sbatch` | SLURM array job (edit paths first) |
+| `run_eval.sbatch` | SLURM CPU job that scores held-out predictions from both modes |
+
+See the [final evaluation workflow](../../README.md#final-evaluation) for held-out
+accuracy and full-clip benchmark commands.
 
 ## Tests (CPU, no SAM 3 needed)
     pip install -r requirements.txt

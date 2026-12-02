@@ -1,0 +1,16 @@
+model: efficientvit-sam-l0
+teacher_mode: image
+seed: 42
+training:
+  epochs: 20
+  batch_size: 8
+  num_workers: 4
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  mixed_precision: true
+paths:
+  data_root: mosev1
+  teacher_root: teacher_data/masks
+  pairs: teacher_data/pairs.jsonl
+  pretrained_checkpoint: checkpoints/efficientvit_sam_l0.pt
+  output_root: student_outputs/run2
