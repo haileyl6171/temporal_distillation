@@ -191,6 +191,87 @@ def test_make_prompts_labels_objects(tmp_path):
     assert set(mp.PROMPTS) >= {"person", "car", "parrot", "goose"} and "kite" not in mp.PROMPTS
 
 
+def test_masked_crops_blank_the_background(tmp_path):
+    import make_prompts as mp
+    root = str(tmp_path / "mose")
+    os.makedirs(root)
+    make_dataset(root)
+    add_manifest(root)
+    mp.MIN_AREA = 100
+    man = io.Manifest(root)
+    sel = man.selected("vid0")
+    gray = lambda im: int((np.array(im) == 128).all(-1).sum())
+    box = mp.object_crops(root, "vid0", sel)
+    msk = mp.object_crops(root, "vid0", sel, masked=True)
+    assert set(box) == set(msk) and all(box[i].size == msk[i].size for i in box)
+    assert sum(gray(msk[i]) for i in msk) > sum(gray(box[i]) for i in box)
+    prompts, _, _ = mp.label_dataset(root, ["vid0"], lambda c: np.full((len(c), len(mp.CLASSES)), 1 / len(mp.CLASSES)),
+                                     man, masked=True)
+    assert "vid0" in prompts
+
+
+def test_largest_views_prefer_visible_frames(tmp_path):
+    import make_prompts as mp
+    root = str(tmp_path / "mose")
+    os.makedirs(root)
+    make_dataset(root)
+    add_manifest(root)
+    mp.MIN_AREA = 50
+    man = io.Manifest(root)
+    sel = man.selected("vid0")
+    first = mp.object_views(root, "vid0", sel, 1, "first")
+    big = mp.object_views(root, "vid0", sel, 3, "largest")
+    assert set(first) == set(big) and all(1 <= len(v) <= 3 for v in big.values())
+    seen = []
+    prompts, debug, sheet = mp.label_dataset(
+        root, ["vid0"], lambda c: (seen.append(len(c)), np.full((len(c), len(mp.CLASSES)), 1 / len(mp.CLASSES)))[1],
+        man, masked=True, views=3, pick="largest")
+    assert seen[0] == sum(len(v) for v in big.values()) and len(sheet) == len(big)
+
+
+def test_merge_prompts_only_adds_confident_labels():
+    import merge_prompts as mg
+    old = {"a": ["parrot"], "b": ["dog"], "c": ["cat"]}
+    masked = {"a": {"1": [["person", 0.9]], "2": [["parrot", 0.99]]},   # confident new label + existing label
+              "b": {"1": [["horse", 0.3]]},                            # low confidence -> ignored
+              "c": {}}
+    new, added = mg.merge(old, masked, 0.6)
+    assert new == {"a": ["parrot", "person"], "b": ["dog"], "c": ["cat"]}
+    assert list(added) == ["a"] and added["a"][0][:2] == ("person", 0.9)
+    assert all(set(old[v]) <= set(new[v]) for v in old)
+
+
+def test_manual_labels_are_appended_once():
+    import merge_prompts as mg
+    new = {"a": ["parrot"], "b": ["dog"]}
+    out = mg.apply_manual(new, {"a": "person", "b": ["dog", "person"], "c": "lizard"})
+    assert out == {"a": ["parrot", "person"], "b": ["dog", "person"], "c": ["lizard"]}
+    assert new == {"a": ["parrot"], "b": ["dog"]}      # input untouched
+
+
+def test_show_objects_writes_one_sheet_per_video(dataset, tmp_path):
+    out = str(tmp_path / "objs")
+    run([os.path.join(TEACHER, "show_objects.py"), "--data-root", dataset, "--out-dir", out, "--videos", "vid0", "vid1"])
+    from PIL import Image as PILImage
+    for v in ("vid0", "vid1"):
+        w, h = PILImage.open(os.path.join(out, f"{v}_objects.jpg")).size
+        assert w == 560 + 420 and h > 0
+
+
+def test_bootstrap_deltas_runs_on_evaluation_output(dataset, tmp_path):
+    out = str(tmp_path / "out")
+    run([os.path.join(TEACHER, "generate.py"), "--data-root", dataset, "--out-dir", out, "--teacher", "fake"])
+    run([os.path.join(TEACHER, "evaluate_teacher.py"), "--data-root", dataset, "--out-dir", out])
+    res = subprocess.run([sys.executable, os.path.join(TEACHER, "bootstrap_deltas.py"), "--out-dir", out, "--reps", "50"],
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert "overall" in res.stdout and "low/small" in res.stdout
+    res = subprocess.run([sys.executable, os.path.join(TEACHER, "bootstrap_deltas.py"), "--out-dir", out, "--reps", "20",
+                          "--min-area", "1"], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert "min GT area 1px" in res.stdout
+
+
 def test_failed_video_does_not_stop_the_shard(dataset, tmp_path):
     import shutil
     root = str(tmp_path / "bad")
@@ -204,3 +285,61 @@ def test_failed_video_does_not_stop_the_shard(dataset, tmp_path):
     assert os.path.exists(os.path.join(out, "video", "vid1.npz"))
     fails = [json.loads(l) for l in open(os.path.join(out, "failures.jsonl"))]
     assert {f["video"] for f in fails} == {"vid0"}
+
+
+def test_export_pairs_roundtrip(tmp_path):
+    import export_pairs as ex
+    root = str(tmp_path / "mose")
+    os.makedirs(root)
+    make_dataset(root)
+    add_manifest(root)
+    out, exp = str(tmp_path / "out"), str(tmp_path / "export")
+    run([os.path.join(TEACHER, "generate.py"), "--data-root", root, "--out-dir", out, "--teacher", "fake"])
+    run([os.path.join(TEACHER, "evaluate_teacher.py"), "--data-root", root, "--out-dir", out, "--write-pairs"])
+    run([os.path.join(TEACHER, "export_pairs.py"), "--data-root", root, "--out-dir", out, "--export-dir", exp,
+         "--splits", "eval"])
+    rows = [json.loads(l) for l in open(os.path.join(exp, "pairs.jsonl"))]
+    assert rows and {r["split"] for r in rows} == {"eval"} and {r["video"] for r in rows} == {"vid1"}
+    m = ex.load_masks(os.path.join(exp, "masks", "vid1.npz"))
+    pi = io.VideoPredictions.load(io.pred_path(out, "image", "vid1"))
+    pv = io.VideoPredictions.load(io.pred_path(out, "video", "vid1"))
+    r = rows[0]
+    assert np.array_equal(m["image_mask"][0], pi.binary_masks(np.array([r["det_image"]]))[0])
+    assert np.array_equal(m["video_mask"][0], pv.binary_masks(np.array([r["det_video"]]))[0])
+    assert m["frame"][0] == r["frame"] and int(m["gt_id"][0]) == r["gt_id"]
+    assert os.path.exists(os.path.join(exp, "data", "JPEGImages", "vid1", "00000.jpg"))
+    assert os.path.exists(os.path.join(exp, "data", "manifest.json")) and not os.path.exists(os.path.join(exp, "masks", "vid0.npz"))
+
+
+def test_exclude_empty_per_object_and_pair_overlap(dataset, tmp_path):
+    import csv
+    import shutil
+    root = str(tmp_path / "mose")
+    shutil.copytree(dataset, root)
+    # a third video whose annotations are all background: the teacher finds nothing -> an "empty" video
+    shutil.copytree(os.path.join(root, "JPEGImages", "vid0"), os.path.join(root, "JPEGImages", "vid2"))
+    os.makedirs(os.path.join(root, "Annotations", "vid2"))
+    for f in range(20):
+        Image.fromarray(np.zeros((H, W), np.uint8), mode="P").save(os.path.join(root, "Annotations", "vid2", f"{f:05d}.png"))
+    out = str(tmp_path / "out")
+    run([os.path.join(TEACHER, "generate.py"), "--data-root", root, "--out-dir", out, "--teacher", "fake"])
+    ev = [os.path.join(TEACHER, "evaluate_teacher.py"), "--data-root", root, "--out-dir", out, "--write-pairs"]
+    assert "skip vid2: no detections" in run(ev + ["--exclude-empty"])
+    rows = list(csv.DictReader(open(os.path.join(out, "per_object.csv"))))
+    assert rows and {r["video"] for r in rows} == {"vid0", "vid1"} and all(r["empty_video"] == "0" for r in rows)
+    pairs = [json.loads(l) for l in open(os.path.join(out, "student_pairs.jsonl"))]
+    assert pairs and all(0.0 <= p["iou_between_modes"] <= 1.0 for p in pairs)
+    run(ev)                                                                 # without the flag: nothing is dropped
+    diag = json.load(open(os.path.join(out, "teacher_eval.json")))["_diagnostics"]
+    assert diag["overall_excluding_empty_videos"]["n"] == len(rows)
+    assert diag["by_bin"]["all"]["n_objects"] == len(rows) and len(diag["area_tertile_edges_px"]) == 2
+
+
+def test_overlay_writes_image(dataset, tmp_path):
+    out = str(tmp_path / "out")
+    run([os.path.join(TEACHER, "generate.py"), "--data-root", dataset, "--out-dir", out, "--teacher", "fake"])
+    img = str(tmp_path / "o.jpg")
+    run([os.path.join(TEACHER, "overlay.py"), "--data-root", dataset, "--out-dir", out, "--video", "vid0", "--out", img])
+    from PIL import Image as PILImage
+    w, h = PILImage.open(img).size
+    assert w == 3 * 560 and h > 0
