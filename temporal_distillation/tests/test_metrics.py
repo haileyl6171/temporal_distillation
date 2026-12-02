@@ -2,7 +2,8 @@ import json
 import numpy as np
 import pytest
 import torch
-from temporal_distillation.metrics import boundary_f1, score_masks
+from statistics import stdev
+from temporal_distillation.metrics import boundary_f1, bootstrap_ci, score_masks
 from temporal_distillation.benchmark import measure, summarize_benchmark
 from temporal_distillation.compare import compare, markdown_report
 
@@ -25,7 +26,9 @@ def test_aggregation_and_paired_deltas(tmp_path):
         path.write_text(json.dumps(dict(model=name, video="v", frame="f", gt_id=1, bin="high", iou=iou, boundary_f1=.7)) + "\n")
         paths.append(path)
     result = compare(paths)
-    assert "| high | 0.2000 | 0.1000 |" in markdown_report(result)
+    assert "| high | 1 | 1 | 0.2000 | — | 0.1000 | — |" in markdown_report(result)
+    assert result["improvements"]["high"]["student_delta_iou_ci95"] is None
+    assert result["improvements"]["low"]["video_count"] == 0
     assert result["improvements"]["overall"]["teacher_delta_iou"] == pytest.approx(.2)
     assert result["improvements"]["high"]["student_delta_iou"] == pytest.approx(.1)
     assert result["improvements"]["low"]["student_delta_iou"] is None
@@ -49,3 +52,43 @@ def test_benchmark_math_and_cpu():
                                   dict(frames=20, seconds=3, peak_gpu_memory_mib=7)])
     assert result["fps"] == 6 and result["latency_ms_per_frame"] == pytest.approx(1000/6)
     assert result["peak_gpu_memory_mib"] == 7
+
+
+def test_bootstrap_ci():
+    assert bootstrap_ci({}) is None
+    assert bootstrap_ci({"a": [.1, .2]}) is None
+    assert bootstrap_ci({"a": [.2, .2], "b": [.2]}) == pytest.approx([.2, .2])
+    groups = {"a": [0., 0., 0.], "b": [1.]}
+    assert bootstrap_ci(groups) == [0., 1.]
+    assert bootstrap_ci(groups, seed=7) == bootstrap_ci(dict(reversed(list(groups.items()))), seed=7)
+    # With seed 1, one resample draws both videos once: instance mean = 1/4, not 1/2.
+    assert bootstrap_ci(groups, n_boot=1, seed=1) == pytest.approx([.25, .25])
+
+
+def test_comparison_bootstrap_report(tmp_path):
+    paths = []
+    for name, ious in (
+        ("teacher_image", [.5, .5, .5]),
+        ("teacher_video", [.5, .5, .8]),
+        ("student_image", [.5, .5, .5]),
+        ("student_video", [.4, .4, .7]),
+    ):
+        path = tmp_path / f"{name}.jsonl"
+        rows = [dict(model=name, video=v, frame=str(i), gt_id=1, bin=b, iou=iou, boundary_f1=.7)
+                for i, (v, b, iou) in enumerate(zip(("a", "a", "b"), ("high", "low", "high"), ious))]
+        path.write_text("\n".join(json.dumps(r) for r in rows))
+        paths.append(path)
+    result = compare(paths)
+    overall = result["improvements"]["overall"]
+    assert overall["instance_count"] == 3 and overall["video_count"] == 2
+    assert overall["teacher_delta_iou"] == pytest.approx(.1)
+    assert overall["teacher_delta_iou_std"] == pytest.approx(stdev([0., 0., .3]))
+    assert overall["teacher_delta_iou_ci95"] == pytest.approx([0., .3])
+    assert overall["student_delta_iou_ci95"] == pytest.approx([-.1, .2])
+    high = result["improvements"]["high"]
+    assert high["instance_count"] == 2 and high["video_count"] == 2
+    assert high["student_delta_iou"] == pytest.approx(.05)
+    assert result["improvements"]["low"]["teacher_delta_iou_ci95"] is None
+    assert "[0.0000, 0.3000]" in markdown_report(result)
+    assert "[-0.1000, 0.2000]" in markdown_report(result)
+    json.dumps(result, allow_nan=False)
