@@ -4,7 +4,7 @@ student_root: student_outputs/scratch
 pretrained_checkpoint: checkpoints/efficientvit_sam_l0.pt
 teacher_root: teacher_full_eval
 teacher_format: packed  # Use raw for separate image/ and video/ detections.
-eval_out_dir: eval_outputs/scratch
+eval_out_dir: eval_outputs/scratch_2
 batch_size: 8
 include_benchmarks: false
 pretrained_decoder_init: random  # Set to pretrained to use the checkpoint decoder.
