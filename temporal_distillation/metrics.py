@@ -42,3 +42,19 @@ def summarize(rows):
             )
         result[name] = stats
     return result
+
+
+def bootstrap_ci(deltas_by_video, n_boot=10000, seed=42):
+    """Percentile 95% CI for the instance-weighted mean paired difference.
+
+    Resample whole videos with replacement to retain within-video dependence.
+    """
+    groups = [deltas_by_video[v] for v in sorted(deltas_by_video) if len(deltas_by_video[v])]
+    if len(groups) < 2:
+        return None
+    sums = np.array([sum(g) for g in groups])
+    counts = np.array([len(g) for g in groups])
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, len(groups), size=(n_boot, len(groups)))
+    means = sums[indices].sum(axis=1) / counts[indices].sum(axis=1)
+    return np.percentile(means, [2.5, 97.5]).tolist()

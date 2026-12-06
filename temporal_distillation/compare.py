@@ -1,10 +1,11 @@
 """Aggregate per-instance held-out results and optionally compare full-clip benchmarks."""
 import argparse
 import json
+from collections import defaultdict
 from pathlib import Path
 from statistics import stdev
 
-from .metrics import BINS, summarize
+from .metrics import BINS, bootstrap_ci, summarize
 
 MODELS = ("teacher_image", "teacher_video", "student_pretrained", "student_image", "student_video")
 
@@ -38,16 +39,22 @@ def compare(paths):
     for prefix in ("teacher", "student"):
         image, video = scores[f"{prefix}_image"], scores[f"{prefix}_video"]
         deltas_by_bin = {group: [] for group in improvements}
+        deltas_by_video = {group: defaultdict(list) for group in improvements}
         for key, bin_name in expected.items():
             delta = video[key] - image[key]
             deltas_by_bin["overall"].append(delta)
+            deltas_by_video["overall"][key[0]].append(delta)
             if bin_name in BINS:
                 deltas_by_bin[bin_name].append(delta)
+                deltas_by_video[bin_name][key[0]].append(delta)
         for group, deltas in deltas_by_bin.items():
             a = results[f"{prefix}_image"][group]["iou"]
             b = results[f"{prefix}_video"][group]["iou"]
             improvements[group][f"{prefix}_delta_iou"] = b - a if a is not None else None
             improvements[group][f"{prefix}_delta_iou_std"] = stdev(deltas) if len(deltas) > 1 else None
+            improvements[group][f"{prefix}_delta_iou_ci95"] = bootstrap_ci(deltas_by_video[group])
+            improvements[group]["instance_count"] = len(deltas)
+            improvements[group]["video_count"] = len(deltas_by_video[group])
     report = dict(accuracy=results, improvements=improvements)
     if teacher_matching:
         report["teacher_matching"] = teacher_matching
@@ -77,6 +84,9 @@ def markdown_report(report):
         std = stats.get(f"{metric}_std")
         return mean if std is None else f"{mean} ± {fmt(std)}"
 
+    def fmt_ci(bounds):
+        return "—" if bounds is None else f"[{fmt(bounds[0])}, {fmt(bounds[1])}]"
+
     lines = ["# Held-out evaluation", "", "## Segmentation accuracy", "",
              "Scores are shown as mean ± sample standard deviation where available.", "",
              "| Model | mIoU | Boundary F1 | Low IoU | Medium IoU | High IoU |",
@@ -92,10 +102,15 @@ def markdown_report(report):
         lines += ["", f"`{name}` uses {protocol}."]
     lines += ["", "## IoU improvement (video minus image)", "",
               "Gains are shown as mean ± sample standard deviation of paired IoU differences.", "",
-              "| Occlusion | Teacher ΔIoU | Student ΔIoU |", "|---|---:|---:|"]
+              "95% confidence intervals use 10,000 paired video-level bootstrap resamples "
+              "(instance-weighted mean, seed 42); groups with fewer than two videos have no interval. "
+              "Intervals are pointwise and conditional on the evaluated checkpoints.", "",
+              "| Occlusion | Instances | Videos | Teacher ΔIoU | Teacher 95% CI | Student ΔIoU | Student 95% CI |",
+              "|---|---:|---:|---:|---:|---:|---:|"]
     for group, values in report["improvements"].items():
-        lines.append(f"| {group} | {fmt_mean_std(values, 'teacher_delta_iou')} | "
-                     f"{fmt_mean_std(values, 'student_delta_iou')} |")
+        lines.append(f"| {group} | {values.get('instance_count', '—')} | {values.get('video_count', '—')} | "
+                     f"{fmt_mean_std(values, 'teacher_delta_iou')} | {fmt_ci(values.get('teacher_delta_iou_ci95'))} | "
+                     f"{fmt_mean_std(values, 'student_delta_iou')} | {fmt_ci(values.get('student_delta_iou_ci95'))} |")
     if "efficiency" in report:
         lines += ["", "## Full-clip pipeline efficiency", "",
                   "| Model | ms/frame | FPS | Peak allocated GPU MiB |", "|---|---:|---:|---:|"]

@@ -3,10 +3,10 @@ teacher_mode: image
 decoder_init: random
 seed: 42
 training:
-  epochs: 20
+  epochs: 50
   batch_size: 8
   num_workers: 4
-  learning_rate: 0.0001
+  learning_rate: 0.0003
   weight_decay: 0.0001
   mixed_precision: true
 paths:
