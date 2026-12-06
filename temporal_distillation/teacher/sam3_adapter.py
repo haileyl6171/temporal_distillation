@@ -81,6 +81,7 @@ class Sam3Teacher:
         self.checkpoint = checkpoint
         self._proc = None
         self._video = None
+        self.soft_fallback = 0   # video detections whose soft mask was missing (should stay 0)
 
     # -- image mode --------------------------------------------------------------------------
     def _image_processor(self):
@@ -142,6 +143,8 @@ class Sam3Teacher:
         if self._video is not None and hasattr(self._video, "shutdown"):
             self._video.shutdown()
             self._video = None
+        if self.soft_fallback:
+            print(f"WARNING: {self.soft_fallback} video detections had no soft mask (binary +-1 fallback)", flush=True)
 
     def predict_video(self, video: str, frame_dir: str, names: List[str], prompt: str,
                       hw) -> Dict[int, List[Det]]:
@@ -168,6 +171,10 @@ class Sam3Teacher:
             except KeyError as e:  # make API drift obvious
                 raise KeyError(f"Unexpected video output keys {list(o.keys())}; update sam3_adapter.py ({e})")
             probs = _np(o["out_probs"]).reshape(-1) if "out_probs" in o else np.ones(len(ids))
+            # Soft masks: present only if sam3 was patched (teacher/patch_sam3_logits.py) and SAM3_RETURN_LOGITS=1.
+            logits = _np(o["out_mask_logits"]) if "out_mask_logits" in o else None
+            if logits is not None and "out_mask_soft_ok" in o:
+                self.soft_fallback += int((~_np(o["out_mask_soft_ok"]).astype(bool)).sum())
             if len(ids) == 0:
                 out[f] = []
                 continue
@@ -181,7 +188,10 @@ class Sam3Teacher:
                     box = [float(x), float(y), float(x + w), float(y + h)]
                 else:
                     box = _box_from_mask(masks[k], hw)
-                dets.append(dict(inst_id=int(ids[k]), score=float(probs[k]), box=box, mask=masks[k], kind="binary"))
+                if logits is not None:   # float16 logits at video resolution; (logits > 0) == the binary mask
+                    dets.append(dict(inst_id=int(ids[k]), score=float(probs[k]), box=box, mask=logits[k], kind="logit"))
+                else:
+                    dets.append(dict(inst_id=int(ids[k]), score=float(probs[k]), box=box, mask=masks[k], kind="binary"))
             out[f] = dets
         return out
 

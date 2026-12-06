@@ -32,6 +32,7 @@ set +u                           # conda's activation scripts use unset variable
 eval "$(conda shell.bash hook)"
 conda activate sam3
 set -u
+export SAM3_RETURN_LOGITS=${SAM3_RETURN_LOGITS:-1}   # soft video masks (needs teacher/patch_sam3_logits.py applied to sam3)
 
 export HF_HOME=${HF_HOME:-$HOME/orcd/scratch/hf_cache}
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True   # less fragmentation on long videos
