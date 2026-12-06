@@ -92,7 +92,7 @@ Selection also requires a known text prompt for the maximum-occlusion target, wi
 | Validation | 20 | 500 | 167 | 166 | 167 |
 | Eval | 35 | 875 | 292 | 291 | 292 |
 
-The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg`, `Annotations/<video_id>/<frame_id>.png` (16-bit object IDs, background 0), and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). It also contains `object_labels.json` and `prompts.json`, recovered from the original object-folder names. The standard dataset reader works unchanged:
+The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg` for every video frame, `Annotations/<video_id>/<frame_id>.png` for the selected frames (16-bit object IDs, background 0), `Annotations/<video_id>/unselected.zip` containing the remaining visible PNG masks, and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). Packing preserves all annotations while reducing inode usage. It also contains `object_labels.json`, `prompts.json`, and `target_instances.json`. The standard dataset reader supports the packed layout; use `frame.read_mask()` to load any frame's visible mask, whether loose or packed:
 
 ```python
 from temporal_distillation.mose_dataset import MoseDataset, SAILVOS_ROOT
@@ -151,6 +151,25 @@ sbatch temporal_distillation/run_sailvos_images.sbatch
 The image job streams the official Box archive parts in order, keeping only the chosen videos' frames as JPEGs rather than storing the entire 181 GB download. It requests eight CPUs (the transfer queue's per-job limit). If interrupted, resubmit it to skip existing JPEGs; the archives must still be streamed again. The final verification checks that every manifest frame has a matching JPEG and visible mask and that each video has an amodal archive. The prepared data stays on shared storage rather than in Git.
 
 To revise an existing dataset, set `SAILVOS_OUT` to a separate staging directory and `SAILVOS_REUSE` to the existing complete dataset for the annotation job. The builder reclassifies cached continuous scores, prefers the existing video assignments, and hard-links matching video sequences. Use the same staging output for the image job. After it succeeds, `run_sailvos_activate.sbatch` verifies and activates the revision, preserves the old dataset at `SAILVOS_BACKUP`, and refreshes the tracked metadata copies. Do not use the staging dataset for inference before verification.
+
+### Independent teacher handoff
+
+The committed [manifest](temporal_distillation/manifests/sailvos.json), [target instances](temporal_distillation/manifests/sailvos_target_instances.json), and [prompts](temporal_distillation/manifests/prompts_sailvos.json) identify the exact experiment selection. A recipient with repository access can recreate it in their own storage without access to the original prepared folder:
+
+```bash
+mkdir -p temporal_distillation/logs
+SAILVOS_OUT=/path/to/my/sailvos sbatch temporal_distillation/run_sailvos_handoff.sbatch
+```
+
+The job downloads the two official annotation ZIPs, materializes the exact committed manifest (no reallocation), generates the target and prompt metadata, streams the official image archives, and verifies both the image sequences and packed visible masks. It resumes from already prepared annotations and JPEGs on resubmission. The annotation ZIPs are cached in `${SAILVOS_OUT}_raw` by default; override `SAILVOS_RAW` to reuse existing copies. The job uses the repository's `.venv` with NumPy, Pillow, and SciPy.
+
+If a recipient needs all visible masks as standalone PNGs and has sufficient inode quota, restore the loose layout:
+
+```bash
+.venv/bin/python -m temporal_distillation.sailvos_compact_masks --unpack --output /path/to/my/sailvos
+```
+
+For teacher inference, use the complete JPEG sequence in video mode and only the selected frames in image mode. Use the identical per-video prompts in both modes and retain all predicted instances. The one intended ground-truth instance per selected frame is recorded in `target_instances.json`; match predictions to that ID downstream rather than selecting the most occluded predicted instance.
 
 ## Final evaluation
 

@@ -15,6 +15,7 @@ sys.path.insert(0, ROOT)
 
 from temporal_distillation import build_sailvos as bs  # noqa: E402
 from temporal_distillation.mose_dataset import MoseDataset  # noqa: E402
+from temporal_distillation.sailvos_compact_masks import compact, unpack  # noqa: E402
 
 H, W = 16, 20
 
@@ -197,6 +198,29 @@ def test_end_to_end_build(tmp_path, monkeypatch):
     assert os.path.samefile(out / "Amodal" / f"{video}.npz", staged / "Amodal" / f"{video}.npz")
     assert os.path.samefile(selection[0].image_path,
                             staged / "JPEGImages" / video / selection[0].image_path.name)
+
+    unselected = next(f for f in dataset.get_video(video).frames if f not in selection)
+    pixels = unselected.read_mask()
+    compact(out)
+    bs.verify(out)
+    assert not unselected.mask_path.exists()
+    assert np.array_equal(unselected.read_mask(), pixels)
+    assert all(f.mask_path.is_file() for f in selection)
+    compact(out)  # idempotent
+    unpack(out)
+    bs.verify(out)
+    assert unselected.mask_path.is_file()
+    assert np.array_equal(unselected.read_mask(), pixels)
+
+    exact = tmp_path / "exact"
+    bs.materialize(out / "manifest.json", [ann], exact, workers=2)
+    assert json.loads((exact / "manifest.json").read_text()) == manifest
+    with open(tar_path, "rb") as stream:
+        bs.extract_images(stream, exact, workers=2)
+    bs.verify(exact)
+    exact_frame = next(f for f in MoseDataset(exact).get_video(video).frames
+                       if f.frame_id == unselected.frame_id)
+    assert np.array_equal(exact_frame.read_mask(), pixels)
 
 
 def test_extract_is_resumable_and_rejects_other_archives(tmp_path):

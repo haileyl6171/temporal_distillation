@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 import io
 import json
 import os
@@ -282,19 +283,30 @@ def build_manifest(records, selected, seed, sources, targets=TARGETS):
 
 # --------------------------------------------------------------------------- annotations
 def write_annotations(task):
-    zip_path, output, video, stems, entry = task
+    zip_path, output, video, stems, entry, *packed_selection = task
     output = Path(output)
     mask_dir = output / "Annotations" / video
     mask_dir.mkdir(parents=True, exist_ok=True)
     amodal_path = output / "Amodal" / f"{video}.npz"
     partial = amodal_path.with_suffix(".partial")
+    selected = set(packed_selection[0]) if packed_selection else None
+    mask_archive = mask_dir / "unselected.zip"
+    mask_partial = mask_dir / "unselected.zip.partial"
+    pack = selected is not None and set(stems) != selected
     with zipfile.ZipFile(zip_path) as archive, \
-            zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as amodal_out:
+            zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as amodal_out, \
+            (zipfile.ZipFile(mask_partial, "w", zipfile.ZIP_DEFLATED) if pack else nullcontext()) as packed:
         for stem in stems:
             visible = read_visible(archive, entry["visible"][stem])
             if visible.min() < 0 or visible.max() > np.iinfo(np.uint16).max:
                 raise ValueError(f"Object ids do not fit 16-bit PNG: {video}/{stem}")
-            Image.fromarray(visible.astype(np.uint16)).save(mask_dir / f"{stem}.png")
+            image = Image.fromarray(visible.astype(np.uint16))
+            if pack and stem not in selected:
+                buf = io.BytesIO()
+                image.save(buf, format="PNG")
+                packed.writestr(f"{stem}.png", buf.getvalue())
+            else:
+                image.save(mask_dir / f"{stem}.png")
             ids, masks = [], []
             for object_id in sorted(k for k, frames in entry["objects"].items() if stem in frames):
                 name = entry["objects"][object_id][stem]
@@ -313,8 +325,40 @@ def write_annotations(task):
             for key, array in arrays.items():
                 with amodal_out.open(f"{key}.npy", "w", force_zip64=True) as stream:
                     np.lib.format.write_array(stream, array, allow_pickle=False)
+    if pack:
+        mask_partial.replace(mask_archive)
     partial.replace(amodal_path)
     return video
+
+
+def materialize(manifest_path, archives, output, workers):
+    """Rebuild precisely the specified manifest without rescoring or reallocating videos."""
+    output = Path(output)
+    manifest = json.loads(Path(manifest_path).read_text())
+    if (output / "manifest.json").exists():
+        if json.loads((output / "manifest.json").read_text()) != manifest:
+            raise ValueError("Existing output has a different manifest")
+        return
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "Amodal").mkdir(exist_ok=True)
+    sources = {Path(p).name: Path(p) for p in archives}
+    indexes = {}
+    for name, path in sources.items():
+        with zipfile.ZipFile(path) as z:
+            indexes[name] = annotation_index(z.namelist())
+    jobs = []
+    for video, data in manifest["videos"].items():
+        if (output / data["amodal_file"]).is_file():
+            continue
+        source = data["source"]
+        entry = indexes[source][video]
+        entry = {"visible": entry["visible"], "objects": {k: dict(v) for k, v in entry["objects"].items()}}
+        stems = [f["frame_id"] for f in data["frames"]]
+        jobs.append((str(sources[source]), str(output), video, stems, entry, data["selected_frame_ids"]))
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for done, video in enumerate(pool.map(write_annotations, jobs), 1):
+            print(f"Annotations {done}/{len(jobs)}: {video}", flush=True)
+    write_json(output / "manifest.json", manifest)
 
 
 def read_amodal_masks(npz_path, stem, width):
@@ -359,14 +403,18 @@ def prepare(scores_path, output, seed, workers, images=None, reuse=None, preferr
             current = manifest["videos"][video]
             if [f["frame_id"] for f in previous["frames"]] != [f["frame_id"] for f in current["frames"]]:
                 continue
+            packed_old = (reuse / previous["annotation_directory"] / "unselected.zip").is_file()
+            reuse_masks = not packed_old or previous["selected_frame_ids"] == current["selected_frame_ids"]
             for key in ("jpeg_directory", "annotation_directory"):
+                if key == "annotation_directory" and not reuse_masks:
+                    continue
                 source = reuse / previous[key]
                 destination = output / current[key]
                 if source.is_dir():
                     shutil.copytree(source, destination, copy_function=link_once, dirs_exist_ok=True)
             source = reuse / previous["amodal_file"]
             destination = output / current["amodal_file"]
-            if source.is_file() and not destination.exists():
+            if reuse_masks and source.is_file() and not destination.exists():
                 os.link(source, destination)
             reused += 1
         print(f"Reused {reused} existing videos via hard links", flush=True)
@@ -552,6 +600,18 @@ def verify(output):
         for kind, ext in (("JPEGImages", "jpg"), ("Annotations", "png")):
             directory = output / kind / video
             found = {p.stem for p in directory.glob(f"*.{ext}")} if directory.is_dir() else set()
+            if kind == "Annotations":
+                packed = directory / "unselected.zip"
+                if packed.is_file():
+                    selected = set(data["selected_frame_ids"])
+                    if found != selected:
+                        missing.append(f"{kind}/{video}: loose PNGs must match selected frames")
+                    with zipfile.ZipFile(packed) as archive:
+                        names = archive.namelist()
+                        expected = {f"{stem}.png" for stem in set(stems) - selected}
+                        if len(names) != len(expected) or set(names) != expected or archive.testzip() is not None:
+                            missing.append(f"{kind}/{video}: invalid unselected-mask archive")
+                        found |= {Path(name).stem for name in names}
             if found != set(stems):
                 missing.append(f"{kind}/{video}: {len(set(stems) - found)} missing, {len(found - set(stems))} extra")
         if not (output / data["amodal_file"]).is_file():
@@ -580,6 +640,11 @@ def main():
     p = commands.add_parser("index-images", help="List image members from archive tail bytes")
     p.add_argument("tails", type=Path, nargs="+")
     p.add_argument("--output", type=Path, required=True)
+    p = commands.add_parser("materialize", help="Recreate exact selected manifest from annotation ZIPs")
+    p.add_argument("manifest", type=Path)
+    p.add_argument("annotations", type=Path, nargs="+")
+    p.add_argument("--output", type=Path, default=DATA / "sailvos")
+    p.add_argument("--workers", type=int, default=8)
     p = commands.add_parser("extract-images", help="Stream one official image tar from stdin")
     p.add_argument("--output", type=Path, default=DATA / "sailvos")
     p.add_argument("--workers", type=int, default=8)
@@ -592,6 +657,8 @@ def main():
         prepare(args.scores, args.output, args.seed, args.workers, args.images, args.reuse, args.preferred_manifest)
     elif args.command == "index-images":
         index_images(args.tails, args.output)
+    elif args.command == "materialize":
+        materialize(args.manifest, args.annotations, args.output, args.workers)
     elif args.command == "extract-images":
         extract_images(sys.stdin.buffer, args.output, args.workers)
     else:
