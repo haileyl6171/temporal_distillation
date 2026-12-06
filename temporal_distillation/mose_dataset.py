@@ -27,6 +27,19 @@ class Frame:
     level: str
     object_scores: Mapping[int, float]
 
+    def read_mask(self):
+        """Read the ground-truth ID map, including a packed non-selected frame."""
+        import io
+        import zipfile
+        import numpy as np
+        from PIL import Image
+        if self.mask_path.is_file():
+            with Image.open(self.mask_path) as image:
+                return np.array(image)
+        with zipfile.ZipFile(self.mask_path.parent / "unselected.zip") as archive:
+            with Image.open(io.BytesIO(archive.read(self.mask_path.name))) as image:
+                return np.array(image)
+
 
 @dataclass(frozen=True)
 class Video:

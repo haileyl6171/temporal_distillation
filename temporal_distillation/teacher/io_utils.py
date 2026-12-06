@@ -9,7 +9,9 @@ the 25 selected frames per video, and a low/medium/high occlusion level per fram
 from __future__ import annotations
 
 import json
+import io
 import os
+import zipfile
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
@@ -76,7 +78,13 @@ def read_gt_ids(root: str, video: str, name: str) -> np.ndarray:
     """Return the (H, W) integer id map for a frame (0 = background)."""
     p = os.path.join(root, "Annotations", video, name + ".png")
     # PIL keeps palette indices (= object ids) for 'P' mode PNGs; do not convert to RGB.
-    return np.array(Image.open(p))
+    if os.path.isfile(p):
+        with Image.open(p) as image:
+            return np.array(image)
+    packed = os.path.join(root, "Annotations", video, "unselected.zip")
+    with zipfile.ZipFile(packed) as archive:
+        with Image.open(io.BytesIO(archive.read(name + ".png"))) as image:
+            return np.array(image)
 
 
 def gt_masks(id_map: np.ndarray) -> Dict[int, np.ndarray]:
