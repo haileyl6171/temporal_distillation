@@ -80,15 +80,15 @@ If rebuilding from the official archive, compare the video IDs, split membership
 
 ## SAIL-VOS dataset
 
-The prepared SAIL-VOS subset is under `temporal_distillation/data/sailvos`. It uses 140 distinct videos from the official training and validation releases, with 25 selected frames per video and their complete annotated image sequences (75,139 frames total). The split is recorded in the [SAIL-VOS manifest](temporal_distillation/manifests/sailvos.json).
+The prepared SAIL-VOS subset is under `temporal_distillation/data/sailvos`. The revised builder targets 135 distinct videos from the official training and validation releases, with 25 selected frames per video and their complete annotated image sequences. The installed split and its cutoffs are recorded in the [SAIL-VOS manifest](temporal_distillation/manifests/sailvos.json); an existing dataset remains active until a staged revision passes verification and is activated.
 
-Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, occlusion is `1 - visible_area / amodal_area`, clipped to `[0, 1]`. The highest object score determines the frame's level: low `[0, 1/3)`, medium `[1/3, 2/3)`, high `[2/3, 1]`. Frames with no visible objects or an unusable amodal mask for a visible object are retained in the sequence but excluded from selection.
+Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, occlusion is `1 - visible_area / amodal_area`, clipped to `[0, 1]`. The highest object score determines the revised frame level: low `[0, 0.2)`, medium `[0.2, 0.4)`, high `[0.4, 0.6)`. Frames scoring 0.6 or higher, with no visible objects, or with an unusable amodal mask for a visible object are retained in the sequence but excluded from selection.
 
 | Split | Videos | Selected frames | Low | Medium | High |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Train | 80 | 2,000 | 667 | 666 | 667 |
 | Validation | 20 | 500 | 167 | 166 | 167 |
-| Eval | 40 | 1,000 | 333 | 334 | 333 |
+| Eval | 35 | 875 | 292 | 291 | 292 |
 
 The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg`, `Annotations/<video_id>/<frame_id>.png` (16-bit object IDs, background 0), and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). It also contains `object_labels.json` and `prompts.json`, recovered from the original object-folder names. The standard dataset reader works unchanged:
 
@@ -134,6 +134,8 @@ sbatch temporal_distillation/run_sailvos_images.sbatch
 ```
 
 The image job streams the official Box archive parts in order, keeping only the chosen videos' frames as JPEGs rather than storing the entire 181 GB download. It requests eight CPUs (the transfer queue's per-job limit). If interrupted, resubmit it to skip existing JPEGs; the archives must still be streamed again. The final verification checks that every manifest frame has a matching JPEG and visible mask and that each video has an amodal archive. The prepared data stays on shared storage rather than in Git.
+
+To revise an existing dataset, set `SAILVOS_OUT` to a separate staging directory and `SAILVOS_REUSE` to the existing complete dataset for the annotation job. The builder reclassifies cached continuous scores, prefers the existing video assignments, and hard-links matching video sequences. Use the same staging output for the image job. After it succeeds, `run_sailvos_activate.sbatch` verifies and activates the revision, preserves the old dataset at `SAILVOS_BACKUP`, and refreshes the tracked metadata copies. Do not use the staging dataset for inference before verification.
 
 ## Final evaluation
 

@@ -2,11 +2,11 @@
 
 Occlusion is measured directly from the amodal annotations. For each visible object, the score is
 `1 - visible_area / amodal_area`. The frame level is set by its most occluded visible object:
-low [0, 1/3), medium [1/3, 2/3), high [2/3, 1].
+low [0, 0.2), medium [0.2, 0.4), high [0.4, 0.6); higher scores are excluded.
 
 Steps (see README):
   score            read the annotation ZIPs in place and record per-frame occlusion scores
-  prepare          pick disjoint 80/20/40 video splits with equal low/medium/high counts and
+  prepare          pick disjoint 80/20/35 video splits with equal low/medium/high counts and
                    write manifest.json, 16-bit Annotations/ and per-video Amodal/<video>.npz
   index-images     list the image archive members from the last bytes of its final tar part
   extract-images   read the official image archive (tar wrapping a ZIP) from stdin as a stream and
@@ -20,8 +20,10 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import random
+import shutil
 import struct
 import sys
 import zipfile
@@ -38,11 +40,11 @@ else:
 
 DATA = Path(__file__).resolve().parent / "data"
 LEVELS = ("low", "medium", "high")
-CUTOFFS = (1 / 3, 2 / 3)
+CUTOFFS = (0.2, 0.4, 0.6)
 TARGETS = {
     "train": (80, (667, 666, 667)),
     "validation": (20, (167, 166, 167)),
-    "eval": (40, (333, 334, 333)),
+    "eval": (35, (292, 291, 292)),
 }
 JPEG_QUALITY = 95
 
@@ -52,7 +54,27 @@ def level(score):
         return "empty"
     if score < CUTOFFS[0]:
         return "low"
-    return "medium" if score < CUTOFFS[1] else "high"
+    if score < CUTOFFS[1]:
+        return "medium"
+    return "high" if score < CUTOFFS[2] else "excluded"
+
+
+def reclassify(records):
+    """Reuse continuous scores from older checkpoints without rereading masks."""
+    for frames in records.values():
+        for frame in frames:
+            if frame["level"] != "invalid":
+                frame["level"] = level(frame["score"])
+    return records
+
+
+def link_once(source, destination):
+    """Resume a hard-link copy without replacing either dataset's existing files."""
+    if not Path(destination).exists():
+        os.link(source, destination)
+    elif not os.path.samefile(source, destination):
+        raise FileExistsError(destination)
+    return destination
 
 
 def stem_key(stem):
@@ -171,14 +193,14 @@ def score(zip_paths, output, workers):
         saved = json.loads((parts / f"{video}.json").read_text(encoding="utf-8"))
         videos[video], sources[video] = saved["frames"], saved["source"]
     partial = output.with_suffix(".partial")
-    write_json(partial, {"cutoffs": list(CUTOFFS), "sources": sources, "videos": videos})
+    write_json(partial, {"cutoffs": list(CUTOFFS), "sources": sources, "videos": reclassify(videos)})
     partial.replace(output)
     totals = Counter(f["level"] for frames in videos.values() for f in frames)
     print(f"Scored {sum(map(len, videos.values())):,} frames in {len(videos)} videos: {dict(totals)}", flush=True)
 
 
 # --------------------------------------------------------------------------- allocation
-def stratify(records, seed, targets=TARGETS):
+def stratify(records, seed, targets=TARGETS, *, preferred=None):
     """Assign whole videos to splits with exactly the target low/medium/high counts in every split."""
     rng = random.Random(seed)
     pools = {
@@ -195,9 +217,12 @@ def stratify(records, seed, targets=TARGETS):
     order = list(capacities)
     rng.shuffle(order)
     initial, start = {}, 0
-    for split, (count, _) in targets.items():
-        initial.update((video, split) for video in order[start:start + count])
-        start += count
+    if preferred is not None:
+        initial = {v: s for v, s in preferred.items() if v in capacities}
+    else:
+        for split, (count, _) in targets.items():
+            initial.update((video, split) for video in order[start:start + count])
+            start += count
     allocation = None
     for fixed in (True, False):
         allocation = solve_allocation(capacities, set(), initial, targets, fixed=fixed, exact=True, seed=seed)
@@ -244,7 +269,7 @@ def build_manifest(records, selected, seed, sources, targets=TARGETS):
             raise ValueError(f"{split} level counts differ from target: {dict(summaries[split])}")
     return {
         "version": 1, "dataset": "SAIL-VOS", "seed": seed,
-        "band_cutoffs": [CUTOFFS[0], CUTOFFS[1], 1.0],
+        "band_cutoffs": list(CUTOFFS),
         "score": "max over visible objects of 1 - visible_area / amodal_area",
         "pilot_video_ids": [],
         "split_counts": {s: {name: c[name] for name in LEVELS} for s, c in summaries.items()},
@@ -297,23 +322,44 @@ def read_amodal_masks(npz_path, stem, width):
     return dict(zip(ids.tolist(), masks))
 
 
-def prepare(scores_path, output, seed, workers, images=None):
+def prepare(scores_path, output, seed, workers, images=None, reuse=None):
     output = Path(output)
     if (output / "manifest.json").exists():
         raise FileExistsError(output / "manifest.json")
     saved = json.loads(Path(scores_path).read_text(encoding="utf-8"))
-    if saved["cutoffs"] != list(CUTOFFS):
-        raise ValueError("Score file uses different bands")
-    records, sources = saved["videos"], saved["sources"]
+    records, sources = reclassify(saved["videos"]), saved["sources"]
     if images is not None:
         available = json.loads(Path(images).read_text(encoding="utf-8"))
         for video, frames in records.items():
             if [f["frame_id"] for f in frames] != available.get(video):
                 raise ValueError(f"Annotated frames of {video} differ from the image archive index")
-    selected = stratify(records, seed)
+    old = None
+    if reuse is not None:
+        reuse = Path(reuse)
+        old = json.loads((reuse / "manifest.json").read_text(encoding="utf-8"))
+    preferred = {v: d["split"] for v, d in old["videos"].items()} if old else None
+    selected = stratify(records, seed, preferred=preferred)
     manifest = build_manifest(records, selected, seed, sources)
     print(f"Writing annotations for {len(selected)} videos · {manifest['split_counts']}", flush=True)
     (output / "Amodal").mkdir(parents=True, exist_ok=True)
+    if old:
+        reused = 0
+        for video in sorted(set(selected) & set(old["videos"])):
+            previous = old["videos"][video]
+            current = manifest["videos"][video]
+            if [f["frame_id"] for f in previous["frames"]] != [f["frame_id"] for f in current["frames"]]:
+                continue
+            for key in ("jpeg_directory", "annotation_directory"):
+                source = reuse / previous[key]
+                destination = output / current[key]
+                if source.is_dir():
+                    shutil.copytree(source, destination, copy_function=link_once, dirs_exist_ok=True)
+            source = reuse / previous["amodal_file"]
+            destination = output / current["amodal_file"]
+            if source.is_file() and not destination.exists():
+                os.link(source, destination)
+            reused += 1
+        print(f"Reused {reused} existing videos via hard links", flush=True)
     indexes = {}
     for zip_path in sorted(set(sources[v] for v in selected)):
         with zipfile.ZipFile(zip_path) as archive:
@@ -519,6 +565,7 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--images", type=Path, help="index-images output; checks every frame has an image")
+    p.add_argument("--reuse", type=Path, help="Previous complete dataset; reuse matching videos and prefer their splits")
     p = commands.add_parser("index-images", help="List image members from archive tail bytes")
     p.add_argument("tails", type=Path, nargs="+")
     p.add_argument("--output", type=Path, required=True)
@@ -531,7 +578,7 @@ def main():
     if args.command == "score":
         score(args.annotations, args.output, args.workers)
     elif args.command == "prepare":
-        prepare(args.scores, args.output, args.seed, args.workers, args.images)
+        prepare(args.scores, args.output, args.seed, args.workers, args.images, args.reuse)
     elif args.command == "index-images":
         index_images(args.tails, args.output)
     elif args.command == "extract-images":

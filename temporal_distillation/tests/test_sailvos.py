@@ -78,8 +78,13 @@ def test_occlusion_score_and_levels():
     scores, unusable = bs.frame_scores(visible, amodal)
     assert scores[300] == pytest.approx(0.5)
     assert scores[7] == 0 and unusable == []
-    assert [bs.level(s) for s in (0.0, 0.33, 0.34, 0.66, 0.67, 1.0, None)] == [
-        "low", "low", "medium", "medium", "high", "high", "empty"]
+    assert [bs.level(s) for s in (0.0, 0.199, 0.2, 0.399, 0.4, 0.599, 0.6, 1.0, None)] == [
+        "low", "low", "medium", "medium", "high", "high", "excluded", "excluded", "empty"]
+
+    records = {"v": [{"score": .25, "level": "low"}, {"score": .7, "level": "high"},
+                     {"score": .3, "level": "invalid"}, {"score": None, "level": "empty"}]}
+    assert [f["level"] for f in bs.reclassify(records)["v"]] == [
+        "medium", "excluded", "invalid", "empty"]
 
 
 def test_unreadable_amodal_mask_invalidates_frame(tmp_path):
@@ -124,7 +129,7 @@ def small_targets():
 
 def make_videos(n=6, frames=30):
     # Cycle through low / medium / high so every video can supply any 25-frame mix.
-    return {f"vid_{k}": [(0.1, 0.5, 0.9)[(i + k) % 3] for i in range(frames)] for k in range(n)}
+    return {f"vid_{k}": [(0.1, 0.3, 0.5)[(i + k) % 3] for i in range(frames)] for k in range(n)}
 
 
 def test_end_to_end_build(tmp_path, monkeypatch):
@@ -142,7 +147,7 @@ def test_end_to_end_build(tmp_path, monkeypatch):
     saved = json.loads(scores.read_text())
     first = saved["videos"]["vid_0"]
     assert [f["level"] for f in first[:3]] == ["low", "medium", "high"]
-    assert first[1]["object_scores"] == {"7": 0.0, "300": pytest.approx(0.5)}
+    assert first[1]["object_scores"] == {"7": 0.0, "300": pytest.approx(0.3)}
 
     out = tmp_path / "sailvos"
     bs.prepare(scores, out, seed=0, workers=2)
@@ -176,6 +181,13 @@ def test_end_to_end_build(tmp_path, monkeypatch):
     assert len(selection) == 25
     assert selection[0].image_path.is_file() and selection[0].mask_path.is_file()
     assert [f.frame_index for f in dataset.get_video(video).frames] == list(range(30))
+
+    staged = tmp_path / "staged"
+    bs.prepare(scores, staged, seed=0, workers=2, reuse=out)
+    bs.verify(staged)
+    assert os.path.samefile(out / "Amodal" / f"{video}.npz", staged / "Amodal" / f"{video}.npz")
+    assert os.path.samefile(selection[0].image_path,
+                            staged / "JPEGImages" / video / selection[0].image_path.name)
 
 
 def test_extract_is_resumable_and_rejects_other_archives(tmp_path):
