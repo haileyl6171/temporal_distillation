@@ -90,7 +90,7 @@ Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, o
 | Validation | 20 | 500 | 167 | 166 | 167 |
 | Eval | 40 | 1,000 | 333 | 334 | 333 |
 
-The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg`, `Annotations/<video_id>/<frame_id>.png` (16-bit object IDs, background 0), and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). The standard dataset reader works unchanged:
+The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg`, `Annotations/<video_id>/<frame_id>.png` (16-bit object IDs, background 0), and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). It also contains `object_labels.json` and `prompts.json`, recovered from the original object-folder names. The standard dataset reader works unchanged:
 
 ```python
 from temporal_distillation.mose_dataset import MoseDataset, SAILVOS_ROOT
@@ -103,6 +103,21 @@ frame = dataset.select_frames(video_id)[0]
 with Image.open(frame.mask_path) as visible:
     amodal = read_amodal_masks(SAILVOS_ROOT / "Amodal" / f"{video_id}.npz",
                                frame.frame_id, visible.width)
+
+labels = dataset.object_labels(video_id)
+target_id = max(frame.object_scores, key=frame.object_scores.get)
+prompt = labels[target_id]["prompt"]  # None if the source name is ambiguous
+if prompt:
+    matching_ids = dataset.object_ids_for_prompt(video_id, prompt)
+```
+
+The raw annotation folder name and model identifier are preserved for every object. `Ped` and `Vehicle` provide the broad categories `person` and `vehicle`; prop prompts such as `sofa` and `office chair` are conservative translations of simulator asset names, **not human-written ground-truth captions**. Unmapped objects have a null prompt rather than an invented label. `prompts.json` deduplicates the known prompts for the highest-occlusion objects in each video's selected frames, using the same format as the teacher's `--prompts` argument. A prompt may match multiple instances; use the numeric mask IDs for instance-level evaluation.
+
+To recover labels for an existing prepared dataset without reading or rewriting any images or masks:
+
+```bash
+.venv/bin/python -m temporal_distillation.sailvos_labels \
+  "$SAILVOS_RAW/sailvos_train_annotations.zip" "$SAILVOS_RAW/sailvos_val_annotations.zip"
 ```
 
 To rebuild on the cluster, place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:

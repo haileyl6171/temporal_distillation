@@ -52,6 +52,21 @@ class MoseDataset:
         self.seed = manifest["seed"]
         self.band_cutoffs = tuple(manifest["band_cutoffs"])
         self._videos = manifest["videos"]
+        self._object_labels = None
+
+    def object_labels(self, video_id: str) -> dict[int, dict]:
+        """Source object metadata and optional derived text prompts (SAIL-VOS)."""
+        if video_id not in self._videos:
+            raise KeyError(video_id)
+        if self._object_labels is None:
+            with (self.root / "object_labels.json").open(encoding="utf-8") as stream:
+                self._object_labels = json.load(stream)
+        return {int(oid): dict(label) for oid, label in self._object_labels[video_id].items()}
+
+    def object_ids_for_prompt(self, video_id: str, prompt: str) -> tuple[int, ...]:
+        """All instance IDs matching a derived semantic prompt in a video."""
+        return tuple(sorted(oid for oid, label in self.object_labels(video_id).items()
+                            if label["prompt"] == prompt))
 
     def video_ids(self, split: str | None = None) -> tuple[str, ...]:
         if split not in (None, "train", "validation", "eval"):
