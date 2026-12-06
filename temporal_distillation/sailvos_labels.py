@@ -15,6 +15,65 @@ import zipfile
 # Specific aliases precede generic ones. Match asset-name tokens, not arbitrary
 # substrings (e.g. "car" should not match "carpet").
 PROP_ALIASES = (
+    ("patio lounger", r"lounger"),
+    ("cactus", r"cactus"),
+    ("photograph", r"polaroid"),
+    ("clipboard", r"clipboard"),
+    ("winch", r"winch"),
+    ("can crusher", r"cancrsh"),
+    ("jug", r"jug"),
+    ("stool", r"kitchnstool|stool"),
+    ("bucket", r"bucket"),
+    ("gas tank", r"gas_tank"),
+    ("shirt", r"shirt"),
+    ("handbag", r"handbag"),
+    ("crutch", r"crutch"),
+    ("television", r"tv"),
+    ("armchair", r"easychair"),
+    ("game controller", r"controller"),
+    ("microphone", r"microphone|microphonel"),
+    ("shoe box", r"shoebox"),
+    ("electrical box", r"elecbox"),
+    ("zip tie", r"zip_tie"),
+    ("glass panel", r"des_glass"),
+    ("french doors", r"frenchdoors"),
+    ("door", r"doorfront|warddoorl|warddoorr|housedoor"),
+    ("gate", r"lrggate"),
+    ("container", r"container"),
+    ("cigarette", r"ciggy|cigarette"),
+    ("necklace", r"jimmyneck|tracy_neck"),
+    ("bed", r"msonbed|bed"),
+    ("cabinet", r"kitchen_cab|cabinet"),
+    ("pot", r"mbathpot"),
+    ("case", r"gcase"),
+    ("camera", r"v_cam"),
+    ("rope", r"ropes"),
+    ("light", r"air_lights"),
+    ("pistol", r"pistol"),
+    ("grenade", r"grenadefrag"),
+    ("clothes box", r"clothes_box"),
+    ("refrigerator door", r"fridgedoor"),
+    ("door", r"grumandoor|doorson|epsstoredoor|rollerdoor"),
+    ("trailer", r"trailer"),
+    ("pencil", r"pencil"),
+    ("pool rack", r"pool_rack"),
+    ("envelope", r"envolope|envelope"),
+    ("mug", r"mug"),
+    ("baseball bat", r"me_bat"),
+    ("tennis racket", r"tennis_rack"),
+    ("trolley", r"trolley"),
+    ("light", r"ind_light"),
+    ("wood pile", r"woodpile"),
+    ("magnet", r"magnet"),
+    ("music player dock", r"mp3_dock"),
+    ("armchair", r"armchair"),
+    ("box", r"box"),
+    ("empty bottle", r"emptybot"),
+    ("tattoo machine", r"tatgun"),
+    ("hook", r"hook"),
+    ("rifle", r"assaultrifle"),
+    ("rolled cigarette", r"joint"),
+    ("barrier", r"barrier"),
     ("office chair", r"offchair|office_chair"),
     ("crate pile", r"cratepile"),
     ("gold container", r"gold_cont"),
@@ -135,22 +194,34 @@ def recover_labels(manifest, archives):
     return labels
 
 
+def target_id(frame):
+    """Maximum occlusion, with deterministic lowest-instance-ID tie break."""
+    return min(frame["object_scores"], key=lambda oid: (-frame["object_scores"][oid], int(oid)))
+
+
+def selected_targets(manifest, labels):
+    rows = []
+    for video, data in manifest["videos"].items():
+        selected = set(data["selected_frame_ids"])
+        for frame in data["frames"]:
+            if frame["frame_id"] in selected:
+                oid = target_id(frame)
+                label = labels[video][oid]
+                rows.append({"video_id": video, "frame_id": frame["frame_id"],
+                             "split": data["split"], "level": frame["level"],
+                             "target_object_id": int(oid), "occlusion_score": frame["object_scores"][oid],
+                             "model_name": label["model_name"], "text_prompt": label["prompt"]})
+    return rows
+
+
 def selected_target_prompts(manifest, labels):
     """Deduplicate known prompts for maximum-occlusion objects in selected frames."""
     prompts = {}
-    for video, data in manifest["videos"].items():
-        selected = set(data["selected_frame_ids"])
-        names = set()
-        for frame in data["frames"]:
-            if frame["frame_id"] in selected and frame["object_scores"]:
-                scores = frame["object_scores"]
-                for oid, score in scores.items():
-                    if score == max(scores.values()):
-                        prompt = labels[video][oid]["prompt"]
-                        if prompt:
-                            names.add(prompt)
-        prompts[video] = sorted(names)
-    return prompts
+    prompts = {video: set() for video in manifest["videos"]}
+    for row in selected_targets(manifest, labels):
+        if row["text_prompt"]:
+            prompts[row["video_id"]].add(row["text_prompt"])
+    return {video: sorted(names) for video, names in prompts.items()}
 
 
 def save_json(path, value):
@@ -160,13 +231,28 @@ def save_json(path, value):
     partial.replace(path)
 
 
-def build_labels(output, archives):
+def build_labels(output, archives, manual_labels=None):
     output = Path(output)
     manifest = json.loads((output / "manifest.json").read_text())
     labels = recover_labels(manifest, archives)
+    if manual_labels:
+        overrides = json.loads(Path(manual_labels).read_text())
+        if not isinstance(overrides, dict) or any(
+                not isinstance(k, str) or not isinstance(v, str) or not v.strip()
+                for k, v in overrides.items()):
+            raise ValueError("Manual labels must map asset names to nonempty text prompts")
+        for entries in labels.values():
+            for label in entries.values():
+                if label["category"] == "prop" and label["model_name"] in overrides:
+                    label["prompt"] = overrides[label["model_name"]].strip()
+                    label["prompt_source"] = "manual"
     prompts = selected_target_prompts(manifest, labels)
+    targets = selected_targets(manifest, labels)
+    if manifest.get("selection_requires_text_prompt") and any(not row["text_prompt"] for row in targets):
+        raise ValueError("Selected target has no text prompt; selection and label rules are inconsistent")
     save_json(output / "object_labels.json", labels)
     save_json(output / "prompts.json", prompts)
+    save_json(output / "target_instances.json", targets)
     counts = Counter(entry["prompt_source"] or "unmapped" for objects in labels.values()
                      for entry in objects.values())
     print(f"Recovered {sum(counts.values()):,} object IDs across {len(labels)} videos: {dict(counts)}")
@@ -177,8 +263,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("annotations", nargs="+", type=Path)
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent / "data" / "sailvos")
+    parser.add_argument("--manual-labels", type=Path, help="JSON mapping raw prop asset names to reviewed noun phrases")
     args = parser.parse_args()
-    build_labels(args.output, args.annotations)
+    build_labels(args.output, args.annotations, args.manual_labels)
 
 
 if __name__ == "__main__":

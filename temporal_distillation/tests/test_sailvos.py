@@ -127,6 +127,15 @@ def small_targets():
     return {"train": (2, (17, 16, 17)), "validation": (1, (9, 8, 8)), "eval": (1, (8, 9, 8))}
 
 
+def test_selection_uses_only_prompt_eligible_frames():
+    records = {"v": [{"frame_id": str(i), "level": bs.LEVELS[i % 3]}
+                     for i in range(60)]}
+    eligible = {"v": {str(i) for i in range(30, 60)}}
+    picked = bs.stratify(records, 0, {"train": (1, (9, 8, 8))}, eligible=eligible)
+    assert len(picked["v"][1]) == 25
+    assert set(picked["v"][1]) <= eligible["v"]
+
+
 def make_videos(n=6, frames=30):
     # Cycle through low / medium / high so every video can supply any 25-frame mix.
     return {f"vid_{k}": [(0.1, 0.3, 0.5)[(i + k) % 3] for i in range(frames)] for k in range(n)}

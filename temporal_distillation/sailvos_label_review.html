@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAIL-VOS Object Label Review</title>
+<style>
+:root{color-scheme:light dark;font:15px system-ui,sans-serif;--bg:#f5f6f8;--panel:#fff;--ink:#17212f;--muted:#657184;--border:#dce1e7;--accent:#3567c7}
+@media(prefers-color-scheme:dark){:root{--bg:#15191f;--panel:#20262e;--ink:#edf0f5;--muted:#b1bac8;--border:#3a4553;--accent:#749cff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}main{max-width:1120px;margin:0 auto;padding:28px 20px 48px}
+h1{font-size:25px;line-height:1.2;margin:0 0 8px}h2{font-size:19px;margin:0 0 10px;overflow-wrap:anywhere}p{margin:6px 0 14px}.muted{color:var(--muted)}.small{font-size:13px}
+.layout{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;align-items:start}.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px}label{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}input,select,button{font:inherit;color:inherit}input,select{width:100%;background:var(--panel);border:1px solid var(--border);border-radius:7px;padding:10px}button{border:1px solid var(--border);background:var(--panel);border-radius:7px;padding:10px 13px;cursor:pointer;font-weight:600}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}.progress{height:7px;border-radius:8px;background:var(--border);overflow:hidden}.progress>div{height:100%;background:var(--accent)}#queue{height:280px;padding:5px}#queue option{padding:5px}#preview{width:100%;display:block;max-height:420px;object-fit:contain;background:#192027;border-radius:8px}.legend{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin:7px 0 14px;font-size:13px;color:var(--muted)}#missing{padding:42px 15px;background:var(--bg);text-align:center;border:1px dashed var(--border);border-radius:8px}.stats{font-weight:600;margin:8px 0}.warning{color:var(--muted);margin-top:12px}.input-section{margin-top:15px}.nav{margin-top:12px}#status{min-height:19px}.file{display:none}.mono{font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}footer{margin-top:18px}
+@media(max-width:740px){.layout{grid-template-columns:1fr}#queue{height:140px}main{padding:18px 12px}.panel{padding:13px}}
+</style>
+</head>
+<body>
+<main>
+<div class="row spread"><h1>SAIL-VOS object label review</h1><div class="row"><button id="import">Import labels</button><button id="export" class="primary">Export labels JSON</button></div></div>
+<p class="muted">Label each simulator asset once. A label is reused for all its selected target instances. Cyan marks the visible ground-truth object.</p>
+<div class="layout">
+<aside class="panel">
+<div class="row spread"><strong>Review queue</strong><span id="count" class="small"></span></div>
+<div class="progress" role="progressbar" aria-label="Review completion" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"><div id="bar"></div></div>
+<p class="stats small" id="frames"></p>
+<label for="filter">Filter</label><select id="filter"><option value="unlabeled">Unlabeled</option><option value="all">All assets</option><option value="ready">Unlabeled with image</option><option value="missing">Awaiting image</option></select>
+<label for="search">Find asset</label><input id="search" placeholder="Search model name" autocomplete="off">
+<label for="queue">Assets</label><select id="queue" size="12"></select>
+<p class="small muted">Labels save automatically in this browser when you select Save and next. Export the JSON when ready.</p>
+</aside>
+<section class="panel" aria-live="polite">
+<div id="empty" hidden><h2>No matching assets</h2><p>Change the filter or search to continue.</p></div>
+<div id="detail">
+<div class="row spread"><h2 id="model"></h2><span id="position" class="small muted"></span></div>
+<p id="context" class="small muted"></p>
+<img id="preview" alt="Original target crop on left and cyan visible-mask overlay on right">
+<div id="missing" hidden><strong>Image not available yet</strong><p class="muted">Skip until the remaining video images are downloaded, unless the raw asset name is unmistakable.</p></div>
+<div id="legend" class="legend"><span>Original crop</span><span>Cyan target mask</span></div>
+<p id="example" class="mono muted"></p>
+<div class="input-section"><label for="label">Text prompt</label><input id="label" maxlength="80" placeholder="e.g. bucket, chair, door" autocomplete="off"></div>
+<div class="row nav"><button id="prev">Previous</button><button id="skip">Skip</button><button id="save" class="primary">Save and next</button><button id="clear">Clear label</button></div>
+<p id="status" class="small muted" role="status"></p>
+</div></section>
+</div><footer class="small muted">Use a concise noun phrase rather than a description of the scene. The preview may be taken from another frame of the same asset to make its identity easier to see. Do not invent a label for an ambiguous object.</footer>
+</main>
+<input type="file" id="file" class="file" accept=".json,application/json">
+<script id="review-data" type="application/json">__REVIEW_DATA__</script>
+<script>
+"use strict";
+const items=JSON.parse(document.getElementById("review-data").textContent);
+const $=id=>document.getElementById(id), valid=new Set(items.map(i=>i.model));
+const key="sailvos-135-asset-labels-v1";
+let labels={},current=null,filtered=[];
+try{const stored=JSON.parse(localStorage.getItem(key)||"{}");if(stored&&typeof stored==="object")labels=Object.fromEntries(Object.entries(stored).filter(([k,v])=>valid.has(k)&&typeof v==="string"&&v.trim()));}catch{}
+function saveLocal(){try{localStorage.setItem(key,JSON.stringify(labels));return true;}catch{return false;}}
+function applyFilter(){const search=$("search").value.toLowerCase().trim(),filter=$("filter").value;filtered=items.filter(x=>x.model.toLowerCase().includes(search)&&(filter==="all"||filter==="unlabeled"&&!labels[x.model]||filter==="ready"&&!labels[x.model]&&x.image||filter==="missing"&&!x.image));}
+function render(prefer=current){applyFilter();if(!filtered.some(x=>x.model===prefer))prefer=filtered[0]?.model??null;current=prefer;const done=Object.keys(labels).length,covered=items.reduce((sum,x)=>sum+(labels[x.model]?x.frames:0),0),total=items.reduce((sum,x)=>sum+x.frames,0);$("count").textContent=done+" / "+items.length;$("frames").textContent=covered+" / "+total+" selected target frames covered";$("bar").style.width=(100*done/items.length)+"%";$("bar").parentElement.setAttribute("aria-valuenow",String(Math.round(100*done/items.length)));
+$("queue").replaceChildren(...filtered.map(x=>{const o=document.createElement("option");o.value=x.model;o.textContent=(labels[x.model]?"✓ ":x.image?"":"◌ ")+x.model;return o;}));$("queue").value=current||"";
+$("empty").hidden=!!current;$("detail").hidden=!current;if(!current)return;const x=items.find(i=>i.model===current),idx=filtered.findIndex(i=>i.model===current);$("model").textContent=x.model;$("position").textContent=(idx+1)+" of "+filtered.length;$("context").textContent=x.frames+" selected target frames · "+x.instances+" distinct instances · "+x.train+" training frames";$("preview").hidden=!x.image;$("preview").style.display=x.image?"block":"none";$("missing").hidden=!!x.image;$("legend").hidden=!x.image;$("legend").style.display=x.image?"grid":"none";if(x.image)$("preview").src="data:image/jpeg;base64,"+x.image;else $("preview").removeAttribute("src");$("example").textContent=x.video+" / "+x.frame+" · object "+x.object_id+" · "+x.occlusion+"% occlusion";$("label").value=labels[x.model]||"";$("prev").disabled=idx<=0;$("skip").disabled=idx>=filtered.length-1;$("clear").disabled=!labels[current];}
+function move(delta){const i=filtered.findIndex(x=>x.model===current);render(filtered[Math.max(0,Math.min(filtered.length-1,i+delta))]?.model);$("status").textContent="";}
+$("save").onclick=()=>{const value=$("label").value.trim();if(!value){$("status").textContent="Enter a label or skip.";return;}const i=filtered.findIndex(x=>x.model===current);const next=filtered[i+1]?.model;labels[current]=value;const saved=saveLocal();render(next??current);$("status").textContent=saved?"Label saved.":"Browser storage unavailable; export JSON to retain labels.";if(current)$("label").focus();};
+$("label").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$("save").click();}};
+$("prev").onclick=()=>move(-1);$("skip").onclick=()=>move(1);$("queue").onchange=()=>render($("queue").value);$("filter").onchange=()=>render();$("search").oninput=()=>render();
+$("clear").onclick=()=>{delete labels[current];saveLocal();render();$("status").textContent="Label cleared.";};
+$("export").onclick=()=>{const blob=new Blob([JSON.stringify(Object.fromEntries(Object.entries(labels).sort()),null,2)+"\n"],{type:"application/json"});const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download="sailvos_manual_labels.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
+$("import").onclick=()=>$("file").click();
+$("file").onchange=async()=>{try{const data=JSON.parse(await $("file").files[0].text());if(!data||Array.isArray(data)||typeof data!=="object")throw Error("Expected object mapping.");for(const [k,v] of Object.entries(data))if(valid.has(k)&&typeof v==="string"&&v.trim())labels[k]=v.trim();saveLocal();render();$("status").textContent="Labels imported.";}catch(e){alert("Cannot import: "+e.message);}finally{$("file").value="";}};
+render();
+</script></body></html>

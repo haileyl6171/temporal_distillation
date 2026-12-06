@@ -26,11 +26,13 @@ images=()
 if [[ -f $RAW/image_index.json ]]; then images=(--images "$RAW"/image_index.json); fi
 reuse=()
 if [[ -n ${SAILVOS_REUSE:-} ]]; then reuse=(--reuse "$SAILVOS_REUSE"); fi
+preferred=()
+if [[ -n ${SAILVOS_PREFERRED_MANIFEST:-} ]]; then preferred=(--preferred-manifest "$SAILVOS_PREFERRED_MANIFEST"); fi
 if [[ ! -f $OUT/manifest.json ]]; then
     srun $PY -m temporal_distillation.build_sailvos prepare "$RAW"/sailvos_scores.json \
-        --output "$OUT" --workers "$SLURM_CPUS_PER_TASK" "${images[@]}" "${reuse[@]}"
+        --output "$OUT" --workers "$SLURM_CPUS_PER_TASK" "${images[@]}" "${reuse[@]}" "${preferred[@]}"
 fi
-if [[ ! -f $OUT/object_labels.json || ! -f $OUT/prompts.json ]]; then
+if [[ ! -f $OUT/object_labels.json || ! -f $OUT/prompts.json || ! -f $OUT/target_instances.json ]]; then
     srun $PY -m temporal_distillation.sailvos_labels \
         "$RAW"/sailvos_train_annotations.zip "$RAW"/sailvos_val_annotations.zip --output "$OUT"
 fi
