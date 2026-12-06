@@ -84,6 +84,8 @@ The prepared SAIL-VOS subset is under `temporal_distillation/data/sailvos`. The 
 
 Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, occlusion is `1 - visible_area / amodal_area`, clipped to `[0, 1]`. The highest object score determines the revised frame level: low `[0, 0.2)`, medium `[0.2, 0.4)`, high `[0.4, 0.6)`. Frames scoring 0.6 or higher, with no visible objects, or with an unusable amodal mask for a visible object are retained in the sequence but excluded from selection.
 
+Selection also requires a known text prompt for the maximum-occlusion target, with ties resolved by the lowest numeric instance ID. An unidentified target disqualifies that frame from selection, not the underlying video or its other frames. The allocation retains exactly the requested split and band counts without requiring manual labeling.
+
 | Split | Videos | Selected frames | Low | Medium | High |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Train | 80 | 2,000 | 667 | 666 | 667 |
@@ -111,7 +113,7 @@ if prompt:
     matching_ids = dataset.object_ids_for_prompt(video_id, prompt)
 ```
 
-The raw annotation folder name and model identifier are preserved for every object. `Ped` and `Vehicle` provide the broad categories `person` and `vehicle`; prop prompts such as `sofa` and `office chair` are conservative translations of simulator asset names, **not human-written ground-truth captions**. Unmapped objects have a null prompt rather than an invented label. `prompts.json` deduplicates the known prompts for the highest-occlusion objects in each video's selected frames, using the same format as the teacher's `--prompts` argument. A prompt may match multiple instances; use the numeric mask IDs for instance-level evaluation.
+The raw annotation folder name and model identifier are preserved for every object. `Ped` and `Vehicle` provide the broad categories `person` and `vehicle`; prop prompts such as `sofa` and `office chair` are conservative translations of simulator asset names, **not human-written ground-truth captions**. Unmapped objects have a null prompt rather than an invented label. `target_instances.json` contains exactly one target per selected frame: the highest-occlusion instance (lowest numeric ID breaks ties). `prompts.json` deduplicates the known prompts for those targets per video, using the same format as the teacher's `--prompts` argument. A prompt may match multiple instances; use the numeric mask IDs for instance-level evaluation.
 
 To recover labels for an existing prepared dataset without reading or rewriting any images or masks:
 
@@ -119,6 +121,19 @@ To recover labels for an existing prepared dataset without reading or rewriting 
 .venv/bin/python -m temporal_distillation.sailvos_labels \
   "$SAILVOS_RAW/sailvos_train_annotations.zip" "$SAILVOS_RAW/sailvos_val_annotations.zip"
 ```
+
+For manual labeling, open the generated `temporal_distillation/data/sailvos_labeling.html` in a browser. It groups unresolved selected targets by raw asset name, displays representative original and visible-mask crops, and exports a JSON mapping of model names to text prompts. The file is self-contained and stays on the project's storage. To regenerate it after the images are ready:
+
+```bash
+.venv/bin/python -m temporal_distillation.sailvos_label_review \
+  --manifest temporal_distillation/data/sailvos/manifest.json \
+  --data-root temporal_distillation/data/sailvos \
+  --annotations "$SAILVOS_RAW/sailvos_train_annotations.zip" "$SAILVOS_RAW/sailvos_val_annotations.zip" \
+  --out temporal_distillation/data/sailvos_label_items.json \
+  --html temporal_distillation/data/sailvos_labeling.html
+```
+
+Apply the exported mapping using the same `sailvos_labels` command above with `--manual-labels /path/to/sailvos_manual_labels.json`. This regenerates the label, target and prompt metadata without modifying images, masks or selections.
 
 To rebuild on the cluster, place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:
 

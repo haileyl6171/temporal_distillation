@@ -33,8 +33,14 @@ if not current.is_dir() or backup.exists():
 manifest = json.loads((new / "manifest.json").read_text())
 labels = json.loads((new / "object_labels.json").read_text())
 prompts = json.loads((new / "prompts.json").read_text())
+targets = json.loads((new / "target_instances.json").read_text())
 assert manifest["band_cutoffs"] == list(CUTOFFS)
 assert set(manifest["videos"]) == set(labels) == set(prompts)
+assert len(targets) == sum(len(v["selected_frame_ids"]) for v in manifest["videos"].values())
+assert all(t["text_prompt"] for t in targets)
+assert len({(t["video_id"], t["frame_id"]) for t in targets}) == len(targets)
+assert {(t["video_id"], t["frame_id"]) for t in targets} == {
+    (v, f) for v, d in manifest["videos"].items() for f in d["selected_frame_ids"]}
 assert len(manifest["videos"]) == sum(n for n, _ in TARGETS.values())
 for split, (n, counts) in TARGETS.items():
     assert sum(v["split"] == split for v in manifest["videos"].values()) == n
@@ -56,6 +62,7 @@ for src, dst in (
     ("manifest.json", "sailvos.json"),
     ("object_labels.json", "sailvos_object_labels.json"),
     ("prompts.json", "prompts_sailvos.json"),
+    ("target_instances.json", "sailvos_target_instances.json"),
 ):
     dest = Path("temporal_distillation/manifests") / dst
     partial = dest.with_suffix(".json.partial")

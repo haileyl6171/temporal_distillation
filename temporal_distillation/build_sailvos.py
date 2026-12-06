@@ -34,8 +34,10 @@ from PIL import Image
 
 if __package__:
     from .build_mose import FRAMES_PER_VIDEO, solve_allocation, write_json
+    from .sailvos_labels import recover_labels, target_id
 else:
     from build_mose import FRAMES_PER_VIDEO, solve_allocation, write_json
+    from sailvos_labels import recover_labels, target_id
 
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -200,11 +202,12 @@ def score(zip_paths, output, workers):
 
 
 # --------------------------------------------------------------------------- allocation
-def stratify(records, seed, targets=TARGETS, *, preferred=None):
+def stratify(records, seed, targets=TARGETS, *, preferred=None, eligible=None):
     """Assign whole videos to splits with exactly the target low/medium/high counts in every split."""
     rng = random.Random(seed)
     pools = {
-        video: {name: [f for f in frames if f["level"] == name] for name in LEVELS}
+        video: {name: [f for f in frames if f["level"] == name and
+                       (eligible is None or f["frame_id"] in eligible[video])] for name in LEVELS}
         for video, frames in records.items()
     }
     capacities = {
@@ -322,7 +325,7 @@ def read_amodal_masks(npz_path, stem, width):
     return dict(zip(ids.tolist(), masks))
 
 
-def prepare(scores_path, output, seed, workers, images=None, reuse=None):
+def prepare(scores_path, output, seed, workers, images=None, reuse=None, preferred_manifest=None):
     output = Path(output)
     if (output / "manifest.json").exists():
         raise FileExistsError(output / "manifest.json")
@@ -337,9 +340,16 @@ def prepare(scores_path, output, seed, workers, images=None, reuse=None):
     if reuse is not None:
         reuse = Path(reuse)
         old = json.loads((reuse / "manifest.json").read_text(encoding="utf-8"))
-    preferred = {v: d["split"] for v, d in old["videos"].items()} if old else None
-    selected = stratify(records, seed, preferred=preferred)
+    preferred_data = json.loads(Path(preferred_manifest).read_text()) if preferred_manifest else old
+    preferred = {v: d["split"] for v, d in preferred_data["videos"].items()} if preferred_data else None
+    source_manifest = {"videos": {v: {"source": Path(sources[v]).name, "frames": fs}
+                                  for v, fs in records.items()}}
+    labels = recover_labels(source_manifest, sorted(set(sources.values())))
+    eligible = {v: {f["frame_id"] for f in fs if f["level"] in LEVELS and
+                    labels[v][target_id(f)]["prompt"]} for v, fs in records.items()}
+    selected = stratify(records, seed, preferred=preferred, eligible=eligible)
     manifest = build_manifest(records, selected, seed, sources)
+    manifest["selection_requires_text_prompt"] = True
     print(f"Writing annotations for {len(selected)} videos · {manifest['split_counts']}", flush=True)
     (output / "Amodal").mkdir(parents=True, exist_ok=True)
     if old:
@@ -566,6 +576,7 @@ def main():
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--images", type=Path, help="index-images output; checks every frame has an image")
     p.add_argument("--reuse", type=Path, help="Previous complete dataset; reuse matching videos and prefer their splits")
+    p.add_argument("--preferred-manifest", type=Path, help="Prefer split assignments from this manifest")
     p = commands.add_parser("index-images", help="List image members from archive tail bytes")
     p.add_argument("tails", type=Path, nargs="+")
     p.add_argument("--output", type=Path, required=True)
@@ -578,7 +589,7 @@ def main():
     if args.command == "score":
         score(args.annotations, args.output, args.workers)
     elif args.command == "prepare":
-        prepare(args.scores, args.output, args.seed, args.workers, args.images, args.reuse)
+        prepare(args.scores, args.output, args.seed, args.workers, args.images, args.reuse, args.preferred_manifest)
     elif args.command == "index-images":
         index_images(args.tails, args.output)
     elif args.command == "extract-images":
