@@ -10,6 +10,8 @@ import random
 
 
 DEFAULT_ROOT = Path(__file__).resolve().parent / "data" / "mosev1"
+# The prepared SAIL-VOS folder uses the same manifest and layout (see build_sailvos.py).
+SAILVOS_ROOT = DEFAULT_ROOT.parent / "sailvos"
 LEVELS = ("low", "medium", "high")
 
 

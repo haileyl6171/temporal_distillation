@@ -78,6 +78,48 @@ The output contains `manifest.json`, `JPEGImages/<video_id>`, and `Annotations/<
 
 If rebuilding from the official archive, compare the video IDs, split membership, and saved frame IDs against the committed manifest before comparing predictions across runs.
 
+## SAIL-VOS dataset
+
+The prepared SAIL-VOS subset is under `temporal_distillation/data/sailvos`. It uses 140 distinct videos from the official training and validation releases, with 25 selected frames per video and their complete annotated image sequences (75,139 frames total). The split is recorded in the [SAIL-VOS manifest](temporal_distillation/manifests/sailvos.json).
+
+Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, occlusion is `1 - visible_area / amodal_area`, clipped to `[0, 1]`. The highest object score determines the frame's level: low `[0, 1/3)`, medium `[1/3, 2/3)`, high `[2/3, 1]`. Frames with no visible objects or an unusable amodal mask for a visible object are retained in the sequence but excluded from selection.
+
+| Split | Videos | Selected frames | Low | Medium | High |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Train | 80 | 2,000 | 667 | 666 | 667 |
+| Validation | 20 | 500 | 167 | 166 | 167 |
+| Eval | 40 | 1,000 | 333 | 334 | 333 |
+
+The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg`, `Annotations/<video_id>/<frame_id>.png` (16-bit object IDs, background 0), and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). The standard dataset reader works unchanged:
+
+```python
+from temporal_distillation.mose_dataset import MoseDataset, SAILVOS_ROOT
+from temporal_distillation.build_sailvos import read_amodal_masks
+from PIL import Image
+
+dataset = MoseDataset(SAILVOS_ROOT)
+video_id = dataset.video_ids("train")[0]
+frame = dataset.select_frames(video_id)[0]
+with Image.open(frame.mask_path) as visible:
+    amodal = read_amodal_masks(SAILVOS_ROOT / "Amodal" / f"{video_id}.npz",
+                               frame.frame_id, visible.width)
+```
+
+To rebuild on the cluster, place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:
+
+```bash
+mkdir -p temporal_distillation/logs
+export SAILVOS_RAW=/path/to/official/sailvos/annotations
+sbatch temporal_distillation/run_build_sailvos.sbatch
+# After the annotation job finishes successfully:
+sbatch temporal_distillation/run_sailvos_images.sbatch
+
+# Check the prepared dataset after the transfer job finishes:
+.venv/bin/python -m temporal_distillation.build_sailvos verify
+```
+
+The image job streams the official Box archive parts in order, keeping only the chosen videos' frames as JPEGs rather than storing the entire 181 GB download. It requests eight CPUs (the transfer queue's per-job limit). If interrupted, resubmit it to skip existing JPEGs; the archives must still be streamed again. The final verification checks that every manifest frame has a matching JPEG and visible mask and that each video has an amodal archive. The prepared data stays on shared storage rather than in Git.
+
 ## Final evaluation
 
 Run from the outer repository root, using the teacher and student environments described in their READMEs. No new dependencies or changes to training/checkpoint selection are needed.
