@@ -82,9 +82,9 @@ If rebuilding from the official archive, compare the video IDs, split membership
 
 The prepared SAIL-VOS subset is under `temporal_distillation/data/sailvos`. The revised builder targets 135 distinct videos from the official training and validation releases, with 25 selected frames per video and their complete annotated image sequences. The installed split and its cutoffs are recorded in the [SAIL-VOS manifest](temporal_distillation/manifests/sailvos.json); an existing dataset remains active until a staged revision passes verification and is activated.
 
-Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, occlusion is `1 - visible_area / amodal_area`, clipped to `[0, 1]`. The highest object score determines the revised frame level: low `[0, 0.2)`, medium `[0.2, 0.4)`, high `[0.4, 0.6)`. Frames scoring 0.6 or higher, with no visible objects, or with an unusable amodal mask for a visible object are retained in the sequence but excluded from selection.
+Unlike MOSE, SAIL-VOS provides amodal masks directly. For each visible object, occlusion is `1 - visible_area / amodal_area`, clipped to `[0, 1]`. **One fixed ground-truth object ID and one text prompt are selected per video.** Its own occlusion score determines the frame level: low `[0, 0.2)`, medium `[0.2, 0.4)`, high `[0.4, 0.6)`. Frames scoring 0.6 or higher, with the target invisible, or with an unusable target amodal mask are retained in the sequence but excluded from selection. Other objects do not set the target's occlusion level.
 
-Selection also requires a known text prompt for the maximum-occlusion target, with ties resolved by the lowest numeric instance ID. An unidentified target disqualifies that frame from selection, not the underlying video or its other frames. The allocation retains exactly the requested split and band counts without requiring manual labeling.
+The target must have a known text prompt. The allocation preserves the existing 135 video IDs and split assignments, maximizes per-video band coverage, and retains exactly the requested split and band counts. 131 videos contain all three bands and four contain two bands; 128 videos contribute at least five frames in each band. Each video contributes exactly 25 frames of its own target.
 
 | Split | Videos | Selected frames | Low | Medium | High |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -107,13 +107,13 @@ with Image.open(frame.mask_path) as visible:
                                frame.frame_id, visible.width)
 
 labels = dataset.object_labels(video_id)
-target_id = max(frame.object_scores, key=frame.object_scores.get)
+target_id = dataset.target_object_id(video_id)
 prompt = labels[target_id]["prompt"]  # None if the source name is ambiguous
 if prompt:
     matching_ids = dataset.object_ids_for_prompt(video_id, prompt)
 ```
 
-The raw annotation folder name and model identifier are preserved for every object. `Ped` and `Vehicle` provide the broad categories `person` and `vehicle`; prop prompts such as `sofa` and `office chair` are conservative translations of simulator asset names, **not human-written ground-truth captions**. Unmapped objects have a null prompt rather than an invented label. `target_instances.json` contains exactly one target per selected frame: the highest-occlusion instance (lowest numeric ID breaks ties). `prompts.json` deduplicates the known prompts for those targets per video, using the same format as the teacher's `--prompts` argument. A prompt may match multiple instances; use the numeric mask IDs for instance-level evaluation.
+The raw annotation folder name and model identifier are preserved for every object. `Ped` and `Vehicle` provide the broad categories `person` and `vehicle`; prop prompts such as `sofa` and `office chair` are conservative translations of simulator asset names, **not human-written ground-truth captions**. Unmapped objects have a null prompt rather than an invented label. `target_instances.json` contains exactly one target per selected frame, always the same numeric instance ID within a video. `prompts.json` supplies one prompt per video in the teacher's existing list format. A prompt may match multiple instances; match predictions to the fixed numeric ground-truth ID. The teacher evaluation/export and student dataset readers honor the fixed target when present, while legacy MOSE manifests retain all-instance behavior.
 
 To recover labels for an existing prepared dataset without reading or rewriting any images or masks:
 
@@ -135,7 +135,7 @@ For manual labeling, open the generated `temporal_distillation/data/sailvos_labe
 
 Apply the exported mapping using the same `sailvos_labels` command above with `--manual-labels /path/to/sailvos_manual_labels.json`. This regenerates the label, target and prompt metadata without modifying images, masks or selections.
 
-To rebuild on the cluster, place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:
+To rebuild the exact current fixed-track selection, use the independent handoff below. The older exploratory frame-maximum builder can still score source annotations and generate a starting pool; place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:
 
 ```bash
 mkdir -p temporal_distillation/logs
@@ -169,7 +169,7 @@ If a recipient needs all visible masks as standalone PNGs and has sufficient ino
 .venv/bin/python -m temporal_distillation.sailvos_compact_masks --unpack --output /path/to/my/sailvos
 ```
 
-For teacher inference, use the complete JPEG sequence in video mode and only the selected frames in image mode. Use the identical per-video prompts in both modes and retain all predicted instances. The one intended ground-truth instance per selected frame is recorded in `target_instances.json`; match predictions to that ID downstream rather than selecting the most occluded predicted instance.
+For teacher inference, use the complete JPEG sequence in video mode and only the selected frames in image mode. Use the identical single per-video prompt in both modes and retain all predicted instances. The one fixed ground-truth instance is recorded in `target_instances.json` and in each video's manifest entry; match predictions to that ID downstream. Do not reuse teacher predictions or student training pairs from the previous frame-maximum selection, since both the selected frames and the target IDs changed.
 
 ## Final evaluation
 

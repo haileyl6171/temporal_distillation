@@ -595,8 +595,18 @@ def verify(output):
     output = Path(output)
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     missing = []
+    fixed_tracks = manifest.get("selection_protocol") == "one_fixed_target_instance_per_video"
     for video, data in manifest["videos"].items():
         stems = [f["frame_id"] for f in data["frames"]]
+        if fixed_tracks:
+            selected = set(data["selected_frame_ids"])
+            oid = str(data["target_object_id"])
+            records = [f for f in data["frames"] if f["frame_id"] in selected]
+            if len(selected) != FRAMES_PER_VIDEO or len(records) != FRAMES_PER_VIDEO or not data["target_prompt"]:
+                missing.append(f"{video}: invalid fixed-track selection")
+            elif any(oid not in f["object_scores"] or f["score"] != f["object_scores"][oid]
+                     or f["level"] not in LEVELS or f["level"] != level(f["score"]) for f in records):
+                missing.append(f"{video}: selected frame does not match fixed target occlusion")
         for kind, ext in (("JPEGImages", "jpg"), ("Annotations", "png")):
             directory = output / kind / video
             found = {p.stem for p in directory.glob(f"*.{ext}")} if directory.is_dir() else set()

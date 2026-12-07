@@ -205,7 +205,7 @@ def selected_targets(manifest, labels):
         selected = set(data["selected_frame_ids"])
         for frame in data["frames"]:
             if frame["frame_id"] in selected:
-                oid = target_id(frame)
+                oid = str(data["target_object_id"]) if "target_object_id" in data else target_id(frame)
                 label = labels[video][oid]
                 rows.append({"video_id": video, "frame_id": frame["frame_id"],
                              "split": data["split"], "level": frame["level"],
@@ -215,7 +215,7 @@ def selected_targets(manifest, labels):
 
 
 def selected_target_prompts(manifest, labels):
-    """Deduplicate known prompts for maximum-occlusion objects in selected frames."""
+    """Deduplicate known prompts for the selected targets of each video."""
     prompts = {}
     prompts = {video: set() for video in manifest["videos"]}
     for row in selected_targets(manifest, labels):
