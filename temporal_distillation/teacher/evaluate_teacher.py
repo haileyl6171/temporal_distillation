@@ -151,7 +151,7 @@ def final_eval(a, manifest):
         gt_by_frame = {}
         for f, name in enumerate(names):
             if name in selected:
-                gts = io.gt_masks(io.read_gt_ids(a.data_root, v, name))
+                gts = manifest.gt_masks(a.data_root, v, name)
                 if gts:
                     gt_by_frame[f] = gts
         if a.packed_root is not None:
@@ -225,7 +225,7 @@ def main():
         for f, n in enumerate(names):
             if n not in sel:
                 continue
-            g = io.gt_masks(io.read_gt_ids(a.data_root, v, n))
+            g = manifest.gt_masks(a.data_root, v, n)
             if g:
                 gt_by_frame[f] = g
         mi, mv = per_frame_masks(pi), per_frame_masks(pv)

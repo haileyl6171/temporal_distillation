@@ -31,11 +31,12 @@ def evaluate(model, loader, device, amp, name):
 def benchmark(model, root, videos, device, amp, batch_size):
     model.eval()
     rows = []
+    manifest = _manifest(root)
     for i, video in enumerate(videos):
         names = io.frame_names(root, video)
         # Prompts are supplied inputs; do not time GT annotation reads or box extraction.
         boxes = [[np.asarray(io.mask_to_box(m), dtype=np.float32)
-                  for m in io.gt_masks(io.read_gt_ids(root, video, frame)).values()] for frame in names]
+                  for m in manifest.gt_masks(root, video, frame).values()] for frame in names]
 
         def run():
             for frame, frame_boxes in zip(names, boxes):
