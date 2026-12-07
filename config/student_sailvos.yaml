@@ -1,0 +1,19 @@
+# SAIL-VOS soft-label run. Paths are absolute for the cluster; edit if your scratch differs.
+model: efficientvit-sam-l0
+teacher_mode: image          # override per run with TEACHER_MODE=image|video
+teacher_targets: soft        # soft = teacher probabilities (video logits through a sigmoid); binary = thresholded
+decoder_init: random
+seed: 42
+training:
+  epochs: 50
+  batch_size: 8
+  num_workers: 4
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  mixed_precision: true
+paths:
+  data_root: /home/jyhu/orcd/scratch/data/sailvos
+  teacher_root: /home/jyhu/orcd/scratch/teacher_sailvos
+  pairs: /home/jyhu/orcd/scratch/teacher_sailvos/student_pairs.jsonl
+  pretrained_checkpoint: checkpoints/efficientvit_sam_l0.pt
+  output_root: /home/jyhu/orcd/scratch/student_sailvos/soft
