@@ -34,6 +34,8 @@ export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 
 args=(--config "$CONFIG")
 if [[ -n ${TEACHER_MODE:-} ]]; then args+=(--teacher-mode "$TEACHER_MODE"); fi
+if [[ -n ${TEACHER_TARGETS:-} ]]; then args+=(--teacher-targets "$TEACHER_TARGETS"); fi
+if [[ -n ${PAIRS:-} ]]; then args+=(--pairs "$PAIRS"); fi
 if [[ -n ${DATA_ROOT:-} ]]; then args+=(--data-root "$DATA_ROOT"); fi
 if [[ -n ${TEACHER_ROOT:-} ]]; then args+=(--teacher-root "$TEACHER_ROOT"); fi
 if [[ -n ${CKPT:-} ]]; then args+=(--pretrained-checkpoint "$CKPT"); fi

@@ -350,3 +350,21 @@ def test_pretrained_baseline_decoder_init(
     rows = [json.loads(line) for line in result.read_text().splitlines()]
     assert len(rows) == 2
     assert {row["model"] for row in rows} == {"student_pretrained"}
+
+
+def test_soft_teacher_targets(prepared):
+    root, teacher, pairs = prepared
+    hard = DistillationDataset(root, teacher, pairs, "image")[0]["teacher_mask"]
+    soft = DistillationDataset(root, teacher, pairs, "image", soft=True)[0]["teacher_mask"]
+    assert soft.dtype == np.float32 and soft.shape == hard.shape and 0.0 <= soft.min() and soft.max() <= 1.0
+    assert np.array_equal(soft > 0.5, hard) and np.isclose(soft.max(), 0.9, atol=1e-3)
+    # a binary arm cannot provide soft targets
+    with pytest.raises(ValueError, match="Soft targets need"):
+        DistillationDataset(root, teacher, pairs, "video", soft=True)[0]
+    # logit outputs go through a sigmoid; (p > 0.5) equals the thresholded mask
+    pred = io.VideoPredictions.load(io.pred_path(str(teacher), "video", "v0"))
+    logits = (pred.mask_data.astype(np.float32) * 8 - 4).astype(np.float16)
+    io.VideoPredictions("video", pred.frame_names, pred.frame_hw, pred.frame_idx, pred.inst_id, pred.prompt_idx,
+                        pred.score, pred.box_xyxy, logits, "logit", pred.prompts).save(io.pred_path(str(teacher), "video", "v0"))
+    sv = DistillationDataset(root, teacher, pairs, "video", soft=True)[0]["teacher_mask"]
+    assert np.array_equal(sv > 0.5, DistillationDataset(root, teacher, pairs, "video")[0]["teacher_mask"]) and sv.max() > 0.98

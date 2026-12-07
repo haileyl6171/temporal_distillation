@@ -148,6 +148,8 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", default="config/student.yaml")
     p.add_argument("--teacher-mode", choices=("image", "video"), help="override teacher_mode from the YAML")
+    p.add_argument("--teacher-targets", choices=("binary", "soft"),
+                   help="binary: thresholded teacher masks (default); soft: teacher probabilities")
     for name in ("data-root", "teacher-root", "pairs", "pretrained-checkpoint", "output-root"):
         p.add_argument(f"--{name}")
     for name in ("epochs", "batch-size", "num-workers", "seed"):
@@ -165,6 +167,9 @@ def resolve_config(a):
     cfg["teacher_mode"] = a.teacher_mode or cfg.get("teacher_mode")
     if cfg["teacher_mode"] not in ("image", "video"):
         raise ValueError("Set teacher_mode to image or video in the YAML or pass --teacher-mode")
+    cfg["teacher_targets"] = a.teacher_targets or cfg.get("teacher_targets", "binary")
+    if cfg["teacher_targets"] not in ("binary", "soft"):
+        raise ValueError("Set teacher_targets to binary or soft")
     cfg.setdefault("decoder_init", "pretrained")
     if cfg["decoder_init"] not in ("pretrained", "random"):
         raise ValueError("Set decoder_init to pretrained or random")
@@ -205,7 +210,8 @@ def main():
         raise FileNotFoundError(out / "last.pt")
     if not a.resume and any((out / n).exists() for n in ("last.pt", "best.pt", "metrics.jsonl")):
         raise FileExistsError(f"Existing run in {out}; use --resume or another output root")
-    train_data = DistillationDataset(p["data_root"], p["teacher_root"], p["pairs"], teacher_mode)
+    train_data = DistillationDataset(p["data_root"], p["teacher_root"], p["pairs"], teacher_mode,
+                                   soft=cfg["teacher_targets"] == "soft")
     val_data = ValidationDataset(p["data_root"])
     generator = torch.Generator().manual_seed(cfg["seed"])
     sampler = VideoShuffleSampler(train_data.records, generator)
