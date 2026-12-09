@@ -52,19 +52,24 @@ def evaluate_video(
     gt_by_frame:    {frame_idx: {gt_id: bool mask}} (only frames/objects that exist in GT)
     preds_by_frame: {frame_idx: (det_indices (N,), masks (N,H,W) bool)}; det_indices are the
                     row numbers in the saved npz so that rows can be traced back to logits.
-    Each row: frame_idx, gt_id, matched (bool), iou (float; matched IoU, else best-effort 0.0),
-              det (row in npz, or -1), gt_area (pixels).
+    Each row: frame_idx, gt_id, matched (bool), iou (float; matched IoU, else 0.0),
+              det (row in npz, or -1), gt_area (pixels), and the threshold-free best overlap:
+              best_iou (IoU of the assigned detection, even below thr; 0.0 if none) and
+              best_det (its npz row; -1 if there is no detection with IoU > 0).
+    The assignment is run without a cutoff and `thr` is applied afterwards, so matched/iou/det are
+    identical to thresholding inside the assignment (one-to-one assignment is unchanged).
     """
     rows = []
     for f, gts in gt_by_frame.items():
         det_idx, masks = preds_by_frame.get(f, (np.zeros(0, dtype=int), np.zeros((0,) + next(iter(gts.values())).shape, dtype=bool)))
-        res = match_frame(gts, masks, thr)
+        res = match_frame(gts, masks, 0.0)
         for gid, gm in gts.items():
-            if gid in res:
-                k, iou = res[gid]
-                rows.append(dict(frame_idx=f, gt_id=gid, matched=True, iou=iou, det=int(det_idx[k]), gt_area=int(gm.sum())))
-            else:
-                rows.append(dict(frame_idx=f, gt_id=gid, matched=False, iou=0.0, det=-1, gt_area=int(gm.sum())))
+            k, best = res.get(gid, (-1, 0.0))
+            best_det = int(det_idx[k]) if k >= 0 and best > 0 else -1
+            ok = best_det >= 0 and best >= thr
+            rows.append(dict(frame_idx=f, gt_id=gid, matched=ok, iou=best if ok else 0.0,
+                             det=best_det if ok else -1, gt_area=int(gm.sum()),
+                             best_iou=best if best_det >= 0 else 0.0, best_det=best_det))
     return rows
 
 
