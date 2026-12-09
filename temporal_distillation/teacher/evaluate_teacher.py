@@ -9,7 +9,8 @@ Reports
 Writes
   * <out-dir>/teacher_eval.json
   * <out-dir>/student_pairs.jsonl  (--write-pairs): (video, frame, gt_id, det_image, det_video, gt_box,
-    iou_between_modes) for pairs matched in BOTH modes with IoU-to-GT >= --pair-iou in both. Train both
+    iou_image, iou_video, iou_between_modes) for frames where BOTH modes' best-overlap detection has
+    IoU-to-GT >= --pair-iou (best overlap is kept even below --match-thr; --pair-iou 0 keeps all). Train both
     students on exactly these pairs so the two arms see identical data. iou_between_modes is the IoU between
     the image-mode and the video-mode mask of the pair (1.0 = identical labels).
   * <out-dir>/per_object.csv: one row per (frame, GT object) with video, split, bin, GT area, prompts,
@@ -46,7 +47,8 @@ def parse_args():
                    help="restrict to videos of these manifest splits")
     p.add_argument("--match-thr", type=float, default=0.5)
     p.add_argument("--diff-thr", type=float, default=0.9)
-    p.add_argument("--pair-iou", type=float, default=0.5)
+    p.add_argument("--pair-iou", type=float, default=0.5,
+                   help="min best-overlap IoU with the target in BOTH modes for a row of student_pairs.jsonl; 0 keeps all")
     p.add_argument("--write-pairs", action="store_true")
     p.add_argument("--exclude-empty", action="store_true",
                    help="skip videos with no detections in either mode (prompt failures)")
@@ -241,7 +243,9 @@ def main():
                 video=v, split=manifest.videos[v]["split"] if manifest.ok else "", frame=names[r_i["frame_idx"]],
                 gt_id=r_i["gt_id"], bin=bin_of(r_i), gt_area=r_i["gt_area"], prompts="|".join(pi.prompts),
                 empty_video=int(empty), matched_image=int(r_i["matched"]), iou_image=round(r_i["iou"], 4),
-                matched_video=int(r_v["matched"]), iou_video=round(r_v["iou"], 4)))
+                matched_video=int(r_v["matched"]), iou_video=round(r_v["iou"], 4),
+                best_iou_image=round(r_i["best_iou"], 4), best_det_image=r_i["best_det"],
+                best_iou_video=round(r_v["best_iou"], 4), best_det_video=r_v["best_det"]))
 
         def get_mask(preds, row):
             return preds.binary_masks(np.array([row["det"]]))[0]
@@ -258,14 +262,19 @@ def main():
                 diffs[b]["differ"] += d["frac_differ"] * d["n_both"]
 
             if a.write_pairs:
-                img = {(r["frame_idx"], r["gt_id"]): r for r in ri if r["matched"] and r["iou"] >= a.pair_iou}
-                vid = {(r["frame_idx"], r["gt_id"]): r for r in rv if r["matched"] and r["iou"] >= a.pair_iou}
+                # Pairs use the threshold-free best overlap, so --pair-iou (default 0.5, as before) is the only cutoff;
+                # --pair-iou 0 writes every frame where both modes have some detection overlapping the target
+                # (rows carry iou_image/iou_video so a consumer can pick its own tau).
+                img = {(r["frame_idx"], r["gt_id"]): r for r in ri if r["best_det"] >= 0 and r["best_iou"] >= a.pair_iou}
+                vid = {(r["frame_idx"], r["gt_id"]): r for r in rv if r["best_det"] >= 0 and r["best_iou"] >= a.pair_iou}
                 for (f, gid) in sorted(set(img) & set(vid)):
                     box = io.mask_to_box(gt_by_frame[f][gid])
-                    between = mt.mask_iou(get_mask(pi, img[(f, gid)]), get_mask(pv, vid[(f, gid)]))
+                    mi_, mv_ = img[(f, gid)], vid[(f, gid)]
+                    between = mt.mask_iou(get_mask(pi, dict(det=mi_["best_det"])), get_mask(pv, dict(det=mv_["best_det"])))
                     pairs.append(dict(video=v, split=manifest.videos[v]["split"] if manifest.ok else None,
                                       frame=names[f], frame_idx=f, gt_id=gid, bin=b, gt_box_xyxy=box,
-                                      det_image=img[(f, gid)]["det"], det_video=vid[(f, gid)]["det"],
+                                      det_image=mi_["best_det"], det_video=mv_["best_det"],
+                                      iou_image=round(mi_["best_iou"], 4), iou_video=round(mv_["best_iou"], 4),
                                       iou_between_modes=round(between, 4)))
 
     report = {}
