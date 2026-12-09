@@ -181,7 +181,7 @@ def collect(data_root, out_dir, splits_by_group: Dict[str, List[str]], margin, t
             gt_by_frame = {}
             for f, n in enumerate(pi.frame_names):
                 if n in sel:
-                    g = io.gt_masks(io.read_gt_ids(data_root, v, n))
+                    g = manifest.gt_masks(data_root, v, n)
                     if g:
                         gt_by_frame[f] = g
             for mode, f, p, y in video_pixels(pi, pv, gt_by_frame, thr, margin, require_both):

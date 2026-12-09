@@ -81,6 +81,10 @@ class MoseDataset:
         return tuple(sorted(oid for oid, label in self.object_labels(video_id).items()
                             if label["prompt"] == prompt))
 
+    def target_object_id(self, video_id: str) -> int:
+        """The fixed SAIL-VOS track selected for this video."""
+        return int(self._videos[video_id]["target_object_id"])
+
     def video_ids(self, split: str | None = None) -> tuple[str, ...]:
         if split not in (None, "train", "validation", "eval"):
             raise ValueError(f"Unknown split: {split!r}")

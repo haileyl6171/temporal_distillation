@@ -1,684 +1,387 @@
 {
   "ah_3a_ext": [
-    "crutch",
-    "jug",
-    "laptop",
-    "person",
-    "walking stick"
+    "person"
   ],
   "ah_3a_mcs_3": [
-    "door",
     "person"
   ],
   "ah_3a_mcs_6": [
-    "person",
     "rope"
   ],
   "arm_1_mcs_2_concat": [
-    "door",
-    "mug",
-    "person",
-    "potted plant",
-    "shirt"
+    "door"
   ],
   "armenian_1_mcs_1": [
-    "bollard",
-    "person",
     "vehicle"
   ],
   "armenian_3_int": [
-    "person",
     "vehicle"
   ],
   "armenian_3_mcs_4": [
-    "box",
-    "door",
-    "music player dock",
-    "person",
-    "phone",
-    "pot"
+    "door"
   ],
   "armenian_3_mcs_8": [
-    "person",
     "vehicle"
   ],
   "armenian_3_mcs_9_concat": [
-    "person",
-    "vehicle"
+    "person"
   ],
   "bar_1_rcm_p2": [
-    "person",
     "rolled cigarette"
   ],
   "bar_2_rcm": [
-    "person",
-    "umbrella"
-  ],
-  "bar_3_rcm": [
-    "rolled cigarette",
     "table"
   ],
+  "bar_3_rcm": [
+    "person"
+  ],
   "bar_5_rcm_p2": [
-    "clipboard",
-    "person",
-    "rolled cigarette"
+    "clipboard"
   ],
   "bs_2a_ext": [
-    "beer bottle",
-    "person",
-    "wall light"
+    "person"
   ],
   "bs_2a_int": [
-    "door",
-    "person",
-    "trash can",
     "walking stick"
   ],
   "bs_2a_mcs_1": [
-    "bag",
-    "person",
-    "rifle",
-    "vehicle",
-    "wall light"
+    "vehicle"
   ],
   "bs_2a_mcs_10": [
-    "ashtray",
-    "door",
-    "paper",
-    "person",
-    "shoe box",
-    "walking stick"
+    "person"
   ],
   "bs_2b_mcs_3": [
-    "door",
-    "person",
-    "walking stick"
+    "clothes box"
   ],
   "bss_1_mcs_2": [
-    "gate"
+    "person"
   ],
   "bss_1_mcs_3": [
-    "gate",
     "rifle"
   ],
   "car_1_ext_concat": [
-    "person",
-    "vehicle"
+    "person"
   ],
   "car_2_mcs_1": [
-    "gas tank",
-    "person",
-    "phone",
-    "trailer",
-    "vehicle"
+    "person"
   ],
   "car_4_mcs_1": [
-    "bucket",
-    "crate",
-    "person",
-    "trailer",
-    "wall light"
+    "person"
   ],
   "chinese_1_int": [
-    "door",
-    "person",
-    "stool"
+    "person"
   ],
   "chinese_2_int": [
-    "lamp",
-    "person",
-    "vehicle"
+    "person"
   ],
   "choice_int": [
-    "front door",
-    "person",
-    "plant",
-    "trash can"
+    "front door"
   ],
   "ef_1_rcm": [
-    "bench",
-    "person",
     "streetlight"
   ],
   "ef_2_rcm": [
-    "person",
-    "vehicle"
-  ],
-  "ep_2_rcm": [
-    "door",
-    "person",
-    "soda can",
-    "streetlight"
-  ],
-  "ep_5_rcm": [
-    "electrical box",
-    "pallet",
     "person"
   ],
+  "ep_2_rcm": [
+    "traffic light"
+  ],
+  "ep_5_rcm": [
+    "chain link fence"
+  ],
   "ep_8_rcm": [
-    "door",
-    "fire hydrant",
-    "person",
-    "streetlight",
-    "wall light"
+    "vehicle"
   ],
   "es_1_rcm_concat": [
-    "person",
-    "rope"
+    "person"
   ],
   "es_1_rcm_p1": [
-    "person",
     "wooden fence"
   ],
   "es_3_rcm": [
-    "person",
-    "vehicle"
+    "person"
   ],
   "es_4_rcm_p1": [
-    "person",
     "wall light"
   ],
   "es_4_rcm_p2_concat": [
-    "container",
-    "person",
-    "wall light"
+    "person"
   ],
   "exile_1_int": [
-    "ashtray",
-    "bed",
-    "door",
-    "person",
-    "phone",
-    "television"
+    "person"
   ],
   "exile_2_int": [
-    "beer bottle",
-    "door",
     "person"
   ],
   "exile_3_int": [
-    "can crusher",
-    "door",
-    "empty bottle",
-    "person",
-    "refrigerator door"
-  ],
-  "fam_1_ext_2": [
-    "chain link fence",
-    "necklace",
-    "streetlight",
-    "wood pile"
-  ],
-  "fam_1_ext_alt3": [
-    "barrel",
     "person"
   ],
+  "fam_1_ext_2": [
+    "vehicle"
+  ],
+  "fam_1_ext_alt3": [
+    "barrel"
+  ],
   "fam_3_mcs_1": [
-    "lamp",
-    "person",
-    "wall light",
-    "winch"
+    "vehicle"
   ],
   "fam_4_int_alt1": [
-    "cabinet",
-    "person",
-    "traffic light"
+    "person"
   ],
   "fam_5_mcs_6": [
-    "dumpster",
-    "person",
-    "wall light"
+    "person"
   ],
   "fam_6_int_p3_t7": [
-    "chair",
-    "necklace",
     "sofa"
   ],
   "fam_6_mcs_1": [
-    "necklace",
-    "person",
     "table"
   ],
   "fam_6_mcs_3": [
-    "person",
-    "tattoo machine"
-  ],
-  "fam_6_mcs_4": [
-    "bucket",
-    "door",
-    "person",
-    "security camera",
-    "stool",
-    "tattoo machine"
-  ],
-  "fam_6_mcs_6": [
-    "door",
-    "person",
-    "phone"
-  ],
-  "fam_6_mcs_6_p4_b": [
-    "door",
     "person"
   ],
+  "fam_6_mcs_4": [
+    "person"
+  ],
+  "fam_6_mcs_6": [
+    "person"
+  ],
+  "fam_6_mcs_6_p4_b": [
+    "door"
+  ],
   "family_1_int": [
-    "person",
-    "phone"
+    "person"
   ],
   "family_2_int": [
-    "necklace",
-    "person",
-    "sofa"
+    "person"
   ],
   "family_2_mcs_2": [
-    "necklace",
-    "person",
-    "plant",
-    "vehicle"
+    "person"
   ],
   "family_2_mcs_3": [
-    "necklace",
-    "person",
-    "vehicle"
+    "person"
   ],
   "family_3_ext": [
-    "baseball bat",
-    "chain link fence",
-    "door",
-    "gate",
-    "person",
-    "wall light"
+    "baseball bat"
   ],
   "family_3_int": [
-    "chair",
-    "cigarette",
-    "door",
-    "french doors",
-    "person",
-    "sofa",
-    "tennis racket",
-    "vehicle"
+    "door"
   ],
   "family_4_mcs_2": [
-    "chair",
-    "door",
-    "pencil",
-    "person",
-    "television"
+    "person"
   ],
   "family_4_mcs_3_concat": [
-    "crate",
-    "person",
-    "phone",
-    "streetlight",
-    "vehicle"
+    "person"
   ],
   "family_5_int": [
     "person"
   ],
   "family_5_mcs_1": [
-    "person",
-    "yoga mat"
+    "door"
   ],
   "family_5_mcs_2": [
-    "wall light",
     "yoga mat"
   ],
   "family_5_mcs_3": [
-    "door",
-    "person",
-    "yoga mat"
+    "person"
   ],
   "family_5_mcs_4": [
-    "bed",
-    "door",
     "game controller"
   ],
   "family_5_mcs_5": [
-    "necklace",
-    "person",
-    "trash can"
+    "person"
   ],
   "family_5_mcs_5_p4": [
-    "patio lounger",
     "stool"
   ],
   "family_5_mcs_5_p5": [
-    "person"
+    "streetlight"
   ],
   "fbi_1_ext": [
-    "electrical box",
-    "light",
-    "oil pump",
-    "rock",
-    "tire",
-    "vehicle"
+    "person"
   ],
   "fbi_1_int": [
-    "chair",
-    "person",
-    "photograph",
-    "wall light"
+    "person"
   ],
   "fbi_2_int": [
     "person"
   ],
   "fbi_2_mcs_3b": [
-    "glass panel",
-    "person",
-    "vehicle"
+    "person"
   ],
   "fbi_3_int": [
-    "case",
-    "cigarette",
-    "door",
-    "dumpster",
-    "gas tank",
-    "person",
-    "stool"
+    "person"
   ],
   "fbi_3_mcs_2": [
     "case"
   ],
   "fbi_3_mcs_6p1_b": [
-    "crate",
-    "door",
-    "person",
-    "phone"
+    "person"
   ],
   "fbi_4_mcs_2_concat": [
-    "envelope",
-    "person",
-    "phone",
-    "plant",
-    "vehicle"
+    "person"
   ],
   "fin_c2_mcs_1": [
-    "camera",
-    "person",
-    "vehicle"
+    "person"
   ],
   "fin_c2_mcs_5": [
-    "box",
-    "person",
-    "umbrella"
+    "person"
   ],
   "fin_c_ext": [
-    "barrel",
-    "box pile",
-    "door",
-    "phone",
-    "streetlight"
+    "person"
   ],
   "fra_0_int": [
-    "bucket",
-    "front door",
     "potted plant"
   ],
   "fra_0_mcs_1": [
-    "dumpster",
-    "person",
-    "vehicle"
+    "chain link fence"
   ],
   "fra_1_mcs_1": [
-    "bag",
-    "door",
     "person"
   ],
   "fra_2_ext": [
-    "crate pile",
-    "dumpster",
-    "necklace",
-    "oil can",
-    "paper"
+    "person"
   ],
   "fra_2_int": [
-    "front door",
-    "person",
     "plant"
   ],
   "franklin_1_int": [
-    "bucket",
-    "front door",
-    "potted plant"
+    "front door"
   ],
   "hao_mcs_1": [
-    "person",
-    "phone",
-    "vehicle",
-    "wall light"
-  ],
-  "low_drv_ext": [
-    "box pile",
-    "necklace",
-    "person",
     "vehicle"
   ],
+  "low_drv_ext": [
+    "person"
+  ],
   "low_drv_int": [
-    "door",
-    "necklace"
+    "person"
   ],
   "low_fin_ext": [
-    "door",
-    "dumpster",
-    "necklace",
     "person"
   ],
   "low_fin_int": [
-    "door",
-    "necklace",
     "person"
   ],
   "low_fin_mcs1": [
-    "necklace",
     "person"
   ],
   "low_fun_int": [
-    "chair",
-    "door",
-    "necklace",
-    "person",
-    "pool rack"
+    "person"
   ],
   "low_int": [
-    "dumpster",
-    "necklace",
-    "person",
-    "wall light"
+    "person"
   ],
   "low_pho_ext": [
-    "necklace",
     "person"
   ],
   "low_pho_int": [
-    "dumpster",
-    "necklace",
-    "streetlight",
-    "traffic light",
-    "vehicle",
-    "wood pile"
+    "person"
   ],
   "low_tra_ext": [
-    "container",
-    "necklace",
-    "vehicle"
+    "person"
   ],
   "low_tra_int": [
-    "necklace",
-    "person",
-    "vehicle"
+    "person"
   ],
   "maude_mcs_5": [
-    "person",
-    "table"
+    "laptop"
   ],
   "mic_4_int": [
-    "camera",
-    "door",
-    "person",
-    "trash can",
-    "wall light"
+    "person"
   ],
   "mp_intro_mcs_17_a9": [
-    "person"
+    "wooden fence"
   ],
   "mp_intro_mcs_8_a1": [
-    "lamp",
-    "person",
-    "soda cup"
-  ],
-  "mp_intro_mcs_8_a1_cc": [
-    "bollard",
-    "electrical box",
     "person"
   ],
+  "mp_intro_mcs_8_a1_cc": [
+    "bollard"
+  ],
   "mph_hum_fin_ext": [
-    "grenade",
-    "person",
-    "vehicle",
-    "wall light"
+    "person"
   ],
   "mph_hum_key_mcs1": [
-    "chain link fence",
-    "dumpster",
-    "potted plant",
-    "streetlight",
-    "vehicle",
-    "wall light"
+    "vehicle"
   ],
   "mph_nar_cok_ext": [
-    "box",
-    "box pile",
     "person"
   ],
   "mph_nar_wee_ext": [
-    "barrier",
-    "person",
     "vehicle"
   ],
   "mph_pac_fin_mcs0": [
-    "traffic light",
-    "zip tie"
+    "person"
   ],
   "mph_pac_hac_ext": [
-    "door",
-    "person",
-    "wall light"
+    "person"
   ],
   "mph_pac_pho_ext": [
-    "door",
-    "oil can",
-    "person",
     "vehicle"
   ],
   "mph_pri_sta_mcs1": [
-    "container",
-    "person",
-    "vehicle"
+    "container"
   ],
   "mph_pri_unf_mcs1": [
-    "cigarette",
     "person"
   ],
   "mph_tut_car_ext": [
-    "door",
-    "person",
-    "wall light"
+    "person"
   ],
   "mph_tut_ext": [
-    "door",
-    "electrical box",
-    "hook",
-    "magnet",
-    "person",
-    "walking stick"
+    "person"
   ],
   "nmt_1_rcm": [
-    "handbag",
     "person"
   ],
   "nmt_2_mcs_2": [
-    "person",
-    "traffic light"
-  ],
-  "nmt_2_rcm": [
-    "person",
-    "potted plant"
-  ],
-  "nmt_3_rcm": [
-    "door",
-    "dumpster",
-    "handbag"
-  ],
-  "pap_1_rcm": [
-    "lanyard",
-    "paper",
-    "wall light"
-  ],
-  "paper_1_rcm_alt1": [
-    "cactus",
-    "person",
-    "wall light"
-  ],
-  "silj_ext": [
-    "person",
-    "vehicle",
-    "walking stick"
-  ],
-  "sol_1_ext": [
-    "bollard",
-    "person",
-    "trash can"
-  ],
-  "sol_1_mcs_1_concat": [
-    "person",
-    "roof vent"
-  ],
-  "sol_1_mcs_2": [
-    "door",
-    "person",
-    "pistol",
-    "roof vent",
     "vehicle"
   ],
-  "sol_1_mcs_3": [
-    "door",
+  "nmt_2_rcm": [
     "person"
   ],
+  "nmt_3_rcm": [
+    "door"
+  ],
+  "pap_1_rcm": [
+    "person"
+  ],
+  "paper_1_rcm_alt1": [
+    "cactus"
+  ],
+  "silj_ext": [
+    "person"
+  ],
+  "sol_1_ext": [
+    "bench"
+  ],
+  "sol_1_mcs_1_concat": [
+    "person"
+  ],
+  "sol_1_mcs_2": [
+    "door"
+  ],
+  "sol_1_mcs_3": [
+    "door"
+  ],
   "sol_2_ext_concat": [
-    "door",
-    "person",
     "remote control"
   ],
   "sol_2_int_alt1": [
-    "crate",
-    "person",
-    "streetlight",
-    "traffic cone",
-    "vehicle"
+    "person"
   ],
   "sol_5_mcs_1": [
-    "door",
-    "music player dock",
-    "person",
-    "television"
+    "person"
   ],
   "sol_5_mcs_2": [
-    "box",
-    "chair",
-    "person",
-    "pistol",
-    "speaker"
+    "person"
   ],
   "subj_ext": [
-    "person",
-    "trailer",
-    "vehicle"
+    "person"
   ],
   "tmom_1_rcm": [
-    "bed",
-    "can crusher",
-    "door",
-    "person"
+    "bag"
   ],
   "tonya_mcs_1": [
     "bench"
@@ -687,29 +390,18 @@
     "bench"
   ],
   "trevor_1_int": [
-    "person",
-    "television",
-    "wooden fence"
-  ],
-  "trevor_2_int": [
     "person"
   ],
+  "trevor_2_int": [
+    "door"
+  ],
   "trv_5_int": [
-    "door",
-    "person",
-    "stool"
+    "person"
   ],
   "trvram_2_concat": [
-    "chair",
-    "person",
-    "phone",
-    "potted plant"
+    "chair"
   ],
   "trvram_5_con": [
-    "person",
-    "rock",
-    "streetlight",
-    "vehicle",
-    "wall light"
+    "person"
   ]
 }

@@ -59,7 +59,7 @@ def review_items(manifest, labels, root):
         for f in v["frames"]:
             if f["frame_id"] not in selected:
                 continue
-            oid = target_id(f)
+            oid = str(v["target_object_id"]) if "target_object_id" in v else target_id(f)
             label = labels[vid][oid]
             if label["prompt"] is None:
                 groups[label["model_name"]].append((vid, f["frame_id"], oid, f["score"], v["split"]))

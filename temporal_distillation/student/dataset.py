@@ -58,7 +58,8 @@ class DistillationDataset(Dataset):
                 key = (v, r["frame"], r["gt_id"])
                 if (r["frame"] not in selected[v] or r["bin"] not in BINS
                         or r["bin"] != levels[v][r["frame"]] or key in seen
-                        or r["gt_id"] <= 0 or min(r["det_image"], r["det_video"]) < 0):
+                        or r["gt_id"] <= 0 or min(r["det_image"], r["det_video"]) < 0
+                        or (manifest.target_id(v) is not None and r["gt_id"] != manifest.target_id(v))):
                     raise ValueError(f"Invalid or duplicate training pair: {key}")
                 seen.add(key)
                 self.records.append(r)
@@ -135,7 +136,7 @@ class DistillationDataset(Dataset):
 
 
 class ValidationDataset(Dataset):
-    """All visible objects on selected validation or eval frames, without teacher filtering."""
+    """Selected target instances (or all visible objects for legacy manifests)."""
     def __init__(self, data_root, split="validation"):
         if split not in ("validation", "eval"):
             raise ValueError("Expected validation or eval split")
@@ -148,10 +149,8 @@ class ValidationDataset(Dataset):
                 level = levels[frame]
                 if level not in BINS:
                     raise ValueError(f"Invalid validation bin: {v}/{frame}: {level}")
-                ids = io.read_gt_ids(self.root, v, frame)
-                for gid in np.unique(ids):
-                    if gid != 0:
-                        self.records.append((v, frame, int(gid), level))
+                for gid in manifest.gt_masks(self.root, v, frame):
+                    self.records.append((v, frame, int(gid), level))
         if not self.records:
             raise ValueError("No validation objects found")
 

@@ -59,6 +59,14 @@ class Manifest:
     def levels(self, video: str) -> Dict[str, str]:
         return {f["frame_id"]: f["level"] for f in self.videos[video]["frames"]}
 
+    def target_id(self, video: str) -> Optional[int]:
+        """Fixed track ID, or None for the legacy all-instance protocol."""
+        value = self.videos.get(video, {}).get("target_object_id")
+        return None if value is None else int(value)
+
+    def gt_masks(self, root: str, video: str, name: str) -> Dict[int, np.ndarray]:
+        return gt_masks(read_gt_ids(root, video, name), self.target_id(video))
+
 
 def frame_names(root: str, video: str) -> List[str]:
     d = os.path.join(root, "JPEGImages", video)
@@ -87,8 +95,11 @@ def read_gt_ids(root: str, video: str, name: str) -> np.ndarray:
             return np.array(image)
 
 
-def gt_masks(id_map: np.ndarray) -> Dict[int, np.ndarray]:
+def gt_masks(id_map: np.ndarray, target_id: Optional[int] = None) -> Dict[int, np.ndarray]:
     """{object_id: bool mask} for all objects present (non-empty) in a frame."""
+    if target_id is not None:
+        mask = id_map == target_id
+        return {target_id: mask} if mask.any() else {}
     return {int(i): id_map == i for i in np.unique(id_map) if i != 0}
 
 
