@@ -16,6 +16,8 @@ sys.path.insert(0, ROOT)
 from temporal_distillation import build_sailvos as bs  # noqa: E402
 from temporal_distillation.mose_dataset import MoseDataset  # noqa: E402
 from temporal_distillation.sailvos_compact_masks import compact, unpack  # noqa: E402
+from temporal_distillation.reselect_sailvos_tracks import revised_manifest, repack_video  # noqa: E402
+from temporal_distillation.sailvos_labels import selected_targets, selected_target_prompts  # noqa: E402
 
 H, W = 16, 20
 
@@ -135,6 +137,32 @@ def test_selection_uses_only_prompt_eligible_frames():
     picked = bs.stratify(records, 0, {"train": (1, (9, 8, 8))}, eligible=eligible)
     assert len(picked["v"][1]) == 25
     assert set(picked["v"][1]) <= eligible["v"]
+
+
+def test_consistent_track_uses_its_own_occlusion():
+    # Instance 7 is more occluded in every frame, but has no eligible scores;
+    # instance 300 supplies all three bands with one consistent prompt.
+    frames = [{"frame_id": f"{i:06d}", "score": .9, "level": "excluded",
+               "object_scores": {"7": .9, "300": (.1, .3, .5)[i % 3]}}
+              for i in range(30)]
+    old = {"seed": 0, "videos": {"v": {"split": "train", "frames": frames}}}
+    labels = {"v": {"7": {"prompt": "chair", "model_name": "chair"},
+                    "300": {"prompt": "person", "model_name": "person"}}}
+    m = revised_manifest(old, labels, {"train": (1, (8, 8, 9))})
+    rows = selected_targets(m, labels)
+    assert len(rows) == 25 and {r["target_object_id"] for r in rows} == {300}
+    assert selected_target_prompts(m, labels) == {"v": ["person"]}
+    assert m["videos"]["v"]["target_band_counts"] == {"low": 8, "medium": 8, "high": 9}
+    assert all(r["occlusion_score"] in (.1, .3, .5) for r in rows)
+    assert old["videos"]["v"]["frames"][0]["score"] == .9
+
+
+def test_teacher_gt_filter():
+    from temporal_distillation.teacher.io_utils import gt_masks
+    ids = np.array([[0, 7, 300], [0, 7, 300]])
+    assert set(gt_masks(ids)) == {7, 300}
+    assert set(gt_masks(ids, 300)) == {300}
+    assert not gt_masks(ids, 99)
 
 
 def make_videos(n=6, frames=30):

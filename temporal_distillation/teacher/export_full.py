@@ -69,7 +69,7 @@ def main():
         gt_by_frame = {}
         for f, n in enumerate(names):
             if n in sel:
-                g = io.gt_masks(io.read_gt_ids(a.data_root, v, n))
+                g = manifest.gt_masks(a.data_root, v, n)
                 if g:
                     gt_by_frame[f] = g
         ri = mt.evaluate_video(gt_by_frame, _per_frame(pi), a.match_thr)
