@@ -1,0 +1,186 @@
+{
+  "high": {
+    "image": {
+      "n": 1116,
+      "coverage": 0.771505376344086,
+      "iou_matched": 0.8949977832427789,
+      "iou_all": 0.6904956015878428
+    },
+    "video": {
+      "n": 1116,
+      "coverage": 0.8270609318996416,
+      "iou_matched": 0.9070506532417361,
+      "iou_all": 0.750186158550289
+    },
+    "modes_both_matched": {
+      "n": 837,
+      "mean_iou_between_modes": 0.9393548088146306,
+      "frac_differ": 0.13381123058542413
+    }
+  },
+  "low": {
+    "image": {
+      "n": 1116,
+      "coverage": 0.8172043010752689,
+      "iou_matched": 0.9427781724054571,
+      "iou_all": 0.770442377449621
+    },
+    "video": {
+      "n": 1116,
+      "coverage": 0.839605734767025,
+      "iou_matched": 0.9433502818825007,
+      "iou_all": 0.7920423065626373
+    },
+    "modes_both_matched": {
+      "n": 888,
+      "mean_iou_between_modes": 0.9678400182770206,
+      "frac_differ": 0.05292792792792793
+    }
+  },
+  "medium": {
+    "image": {
+      "n": 1093,
+      "coverage": 0.7731015553522416,
+      "iou_matched": 0.899854275556938,
+      "iou_all": 0.6956787400234333
+    },
+    "video": {
+      "n": 1093,
+      "coverage": 0.8023787740164684,
+      "iou_matched": 0.9152115358753071,
+      "iou_all": 0.734346310121358
+    },
+    "modes_both_matched": {
+      "n": 798,
+      "mean_iou_between_modes": 0.9461187649729473,
+      "frac_differ": 0.12155388471177944
+    }
+  },
+  "_overall": {
+    "image": {
+      "n": 3325,
+      "coverage": 0.7873684210526316,
+      "iou_matched": 0.9132099493702912,
+      "iou_all": 0.7190326759252398
+    },
+    "video": {
+      "n": 3325,
+      "coverage": 0.8231578947368421,
+      "iou_matched": 0.9220926138212167,
+      "iou_all": 0.7590278147454647
+    }
+  },
+  "_diagnostics": {
+    "area_tertile_edges_px": [
+      25363.0,
+      97385.0
+    ],
+    "by_bin": {
+      "high": {
+        "n_objects": 1116,
+        "median_gt_area_px": 36636.5,
+        "share_in_empty_videos": 0.025089605734767026,
+        "coverage_all": {
+          "image": 0.771505376344086,
+          "video": 0.8270609318996416
+        },
+        "coverage_excluding_empty_videos": {
+          "image": 0.7913602941176471,
+          "video": 0.8483455882352942,
+          "n": 1088
+        },
+        "coverage_by_size_excluding_empty": {
+          "small": {
+            "n": 408,
+            "image": 0.6200980392156863,
+            "video": 0.7230392156862745
+          },
+          "medium": {
+            "n": 487,
+            "image": 0.9301848049281314,
+            "video": 0.9486652977412731
+          },
+          "large": {
+            "n": 193,
+            "image": 0.8031088082901554,
+            "video": 0.8601036269430051
+          }
+        }
+      },
+      "low": {
+        "n_objects": 1116,
+        "median_gt_area_px": 95015.0,
+        "share_in_empty_videos": 0.051075268817204304,
+        "coverage_all": {
+          "image": 0.8172043010752689,
+          "video": 0.839605734767025
+        },
+        "coverage_excluding_empty_videos": {
+          "image": 0.8611898016997167,
+          "video": 0.8847969782813976,
+          "n": 1059
+        },
+        "coverage_by_size_excluding_empty": {
+          "small": {
+            "n": 251,
+            "image": 0.6135458167330677,
+            "video": 0.7131474103585658
+          },
+          "medium": {
+            "n": 257,
+            "image": 0.867704280155642,
+            "video": 0.9105058365758755
+          },
+          "large": {
+            "n": 551,
+            "image": 0.9709618874773139,
+            "video": 0.9509981851179673
+          }
+        }
+      },
+      "medium": {
+        "n_objects": 1093,
+        "median_gt_area_px": 55582.0,
+        "share_in_empty_videos": 0.013723696248856358,
+        "coverage_all": {
+          "image": 0.7731015553522416,
+          "video": 0.8023787740164684
+        },
+        "coverage_excluding_empty_videos": {
+          "image": 0.7838589981447124,
+          "video": 0.813543599257885,
+          "n": 1078
+        },
+        "coverage_by_size_excluding_empty": {
+          "small": {
+            "n": 350,
+            "image": 0.5742857142857143,
+            "video": 0.6514285714285715
+          },
+          "medium": {
+            "n": 364,
+            "image": 0.9010989010989011,
+            "video": 0.8983516483516484
+          },
+          "large": {
+            "n": 364,
+            "image": 0.8681318681318682,
+            "video": 0.8846153846153846
+          }
+        }
+      }
+    },
+    "overall_excluding_empty_videos": {
+      "n": 3225,
+      "n_empty_video_objects": 100,
+      "coverage": {
+        "image": 0.8117829457364341,
+        "video": 0.8486821705426356
+      },
+      "iou_all": {
+        "image": 0.7413282790697674,
+        "video": 0.7825632868217054
+      }
+    }
+  }
+}
