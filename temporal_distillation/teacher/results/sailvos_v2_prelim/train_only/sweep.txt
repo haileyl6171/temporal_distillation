@@ -1,0 +1,58 @@
+
+[train / low]  n=662 frames, 79 videos; mean best IoU image 0.808, video 0.831
+    tau        image        video   both  img only  vid only  neither
+   0.20   564 (85.2%)   586 (88.5%)    561         3        25       73
+   0.40   563 (85.0%)   577 (87.2%)    553        10        24       75
+   0.50   560 (84.6%)   573 (86.6%)    548        12        25       77
+   0.60   557 (84.1%)   568 (85.8%)    543        14        25       80
+
+[train / medium]  n=651 frames, 79 videos; mean best IoU image 0.693, video 0.759
+    tau        image        video   both  img only  vid only  neither
+   0.20   523 (80.3%)   579 (88.9%)    520         3        59       69
+   0.40   519 (79.7%)   544 (83.6%)    489        30        55       77
+   0.50   486 (74.7%)   518 (79.6%)    465        21        53      112
+   0.60   475 (73.0%)   508 (78.0%)    455        20        53      123
+
+[train / high]  n=662 frames, 78 videos; mean best IoU image 0.674, video 0.760
+    tau        image        video   both  img only  vid only  neither
+   0.20   513 (77.5%)   575 (86.9%)    510         3        65       84
+   0.40   501 (75.7%)   554 (83.7%)    491        10        63       98
+   0.50   489 (73.9%)   545 (82.3%)    476        13        69      104
+   0.60   476 (71.9%)   535 (80.8%)    465        11        70      116
+
+[train / all]  n=1975 frames, 79 videos; mean best IoU image 0.725, video 0.784
+    tau        image        video   both  img only  vid only  neither
+   0.20  1600 (81.0%)  1740 (88.1%)   1591         9       149      226
+   0.40  1583 (80.2%)  1675 (84.8%)   1533        50       142      250
+   0.50  1535 (77.7%)  1636 (82.8%)   1489        46       147      293
+   0.60  1508 (76.4%)  1611 (81.6%)   1463        45       148      319
+
+[all / low]  n=662 frames, 79 videos; mean best IoU image 0.808, video 0.831
+    tau        image        video   both  img only  vid only  neither
+   0.20   564 (85.2%)   586 (88.5%)    561         3        25       73
+   0.40   563 (85.0%)   577 (87.2%)    553        10        24       75
+   0.50   560 (84.6%)   573 (86.6%)    548        12        25       77
+   0.60   557 (84.1%)   568 (85.8%)    543        14        25       80
+
+[all / medium]  n=651 frames, 79 videos; mean best IoU image 0.693, video 0.759
+    tau        image        video   both  img only  vid only  neither
+   0.20   523 (80.3%)   579 (88.9%)    520         3        59       69
+   0.40   519 (79.7%)   544 (83.6%)    489        30        55       77
+   0.50   486 (74.7%)   518 (79.6%)    465        21        53      112
+   0.60   475 (73.0%)   508 (78.0%)    455        20        53      123
+
+[all / high]  n=662 frames, 78 videos; mean best IoU image 0.674, video 0.760
+    tau        image        video   both  img only  vid only  neither
+   0.20   513 (77.5%)   575 (86.9%)    510         3        65       84
+   0.40   501 (75.7%)   554 (83.7%)    491        10        63       98
+   0.50   489 (73.9%)   545 (82.3%)    476        13        69      104
+   0.60   476 (71.9%)   535 (80.8%)    465        11        70      116
+
+[all / all]  n=1975 frames, 79 videos; mean best IoU image 0.725, video 0.784
+    tau        image        video   both  img only  vid only  neither
+   0.20  1600 (81.0%)  1740 (88.1%)   1591         9       149      226
+   0.40  1583 (80.2%)  1675 (84.8%)   1533        50       142      250
+   0.50  1535 (77.7%)  1636 (82.8%)   1489        46       147      293
+   0.60  1508 (76.4%)  1611 (81.6%)   1463        45       148      319
+
+wrote /home/jyhu/orcd/scratch/teacher_sailvos_v2/train_only/threshold_sweep.csv and iou_hist.csv

@@ -73,6 +73,24 @@ def test_matching_hungarian_and_threshold():
     assert mt.match_frame(gt, np.zeros((0, H, W), bool)) == {}
 
 
+def test_evaluate_video_keeps_best_overlap_below_threshold():
+    gt = {7: rect(8, 4, 28, 28)}
+    half = rect(8, 16, 28, 40)                       # overlaps the target, IoU well under 0.5
+    far = rect(60, 60, 70, 70)                       # no overlap at all
+    det_idx = np.array([10, 11])
+    r, = mt.evaluate_video({0: gt}, {0: (det_idx, np.stack([far, half]))}, 0.5)
+    assert not r["matched"] and r["iou"] == 0.0 and r["det"] == -1       # thresholded fields unchanged
+    assert r["best_det"] == 11 and 0.0 < r["best_iou"] < 0.5             # near-miss is kept
+    r, = mt.evaluate_video({0: gt}, {0: (det_idx, np.stack([far, half]))}, 0.1)
+    assert r["matched"] and r["det"] == 11 and r["iou"] == pytest.approx(r["best_iou"])
+    # nothing overlaps -> best_det -1, IoU 0
+    r, = mt.evaluate_video({0: gt}, {0: (np.array([3]), np.stack([far]))}, 0.5)
+    assert r["best_det"] == -1 and r["best_iou"] == 0.0 and not r["matched"]
+    # no detections at all
+    r, = mt.evaluate_video({0: gt}, {}, 0.5)
+    assert r["best_det"] == -1 and r["best_iou"] == 0.0 and not r["matched"]
+
+
 def test_summarize_counts_misses():
     rows = [dict(matched=True, iou=0.8), dict(matched=False, iou=0.0)]
     s = mt.summarize(rows)

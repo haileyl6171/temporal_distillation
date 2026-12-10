@@ -5,6 +5,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset
@@ -32,9 +33,10 @@ def collate_samples(samples):
 
 
 class DistillationDataset(Dataset):
-    def __init__(self, data_root, teacher_root, pairs_path, teacher_mode):
+    def __init__(self, data_root, teacher_root, pairs_path, teacher_mode, soft=False):
         if teacher_mode not in ("image", "video"):
             raise ValueError("teacher_mode must be image or video")
+        self.soft = bool(soft)   # True: float32 probabilities in [0, 1] instead of thresholded bool masks
         self.root = str(data_root)
         self.teacher_root = str(teacher_root)
         self.mode = teacher_mode
@@ -89,6 +91,8 @@ class DistillationDataset(Dataset):
     def _teacher_mask(self, r, hw):
         v, frame = r["video"], r["frame"]
         if v in self.bundles:
+            if self.soft:
+                raise ValueError("Soft targets need raw image/ and video/ teacher outputs, not a packed bundle")
             mask_hw, rows, masks = self._packed_masks(v)
             key = (frame, r["gt_id"])
             h, w = hw
@@ -104,6 +108,14 @@ class DistillationDataset(Dataset):
                 or pred.frame_idx[det] != fi or pred.frame_names[fi] != frame
                 or tuple(pred.frame_hw) != hw):
             raise ValueError(f"Invalid teacher reference: {v}/{frame}, {self.mode}, row {det}")
+        if self.soft:
+            if pred.mask_kind == "binary":
+                raise ValueError(f"Soft targets need logit or prob teacher outputs: {v}, {self.mode}")
+            h, w = hw
+            m = cv2.resize(pred.mask_data[det].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+            if pred.mask_kind == "logit":
+                m = 1.0 / (1.0 + np.exp(-np.clip(m, -30.0, 30.0)))
+            return np.clip(m, 0.0, 1.0).astype(np.float32)
         return pred.binary_masks(np.array([det]))[0]
 
     def __len__(self):

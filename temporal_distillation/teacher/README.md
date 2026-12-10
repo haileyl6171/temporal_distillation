@@ -61,3 +61,32 @@ Check `sheet.jpg` and fix wrong labels in `prompts.json` by hand.
 `prob` (float16) or `binary`. SAM 3's image mode returns full-resolution sigmoid probabilities (not raw logits);
 its video predictor returns only binary full-resolution masks, so `mask_kind` differs between the two modes
 (`prob` vs `binary`). Threshold image-mode probabilities at 0.5 to compare like with like.
+
+## SAIL-VOS fixed-target evaluation (threshold-free best overlap)
+With the fixed-target manifests, each selected frame has exactly one GT target (`target_instances.json`). `evaluate_teacher.py`
+keeps, for each mode, the detection with the highest IoU against that target **even when the IoU is below `--match-thr`**
+(`best_iou_*`, `best_det_*` in `per_object.csv`; no overlapping detection gives IoU 0 and `best_det = -1`). The
+`matched_*` / `iou_*` columns and `teacher_eval.json` keep their previous meaning (thresholded at `--match-thr`).
+
+    python teacher/evaluate_teacher.py --data-root <sailvos_v2> --out-dir <teacher_out> --splits eval --write-pairs
+    python teacher/threshold_sweep.py  --out-dir <teacher_out> --taus 0.2 0.4 0.5 0.6
+    python teacher/bootstrap_deltas.py --out-dir <teacher_out> --tau 0.2 0.4 0.5 0.6
+
+* `threshold_sweep.py` writes `threshold_sweep.csv` and `iou_hist.csv`: per split / bin / tau, frames found per mode,
+  and both / image only / video only / neither. "found at tau" = best IoU >= tau; misses stay in the denominator.
+* `bootstrap_deltas.py` resamples whole videos (35 in the eval split) and reports video minus image for coverage, IoU on
+  found frames, IoU with misses = 0, and raw best IoU (threshold-free, **the primary endpoint**; coverage is secondary).
+  It drops empty-video rows; `threshold_sweep.py` keeps them unless `--drop-empty`.
+* Compare modes on all frames of the split, misses counted. Do not restrict to frames where both modes pass a cutoff:
+  that selects easy frames and shrinks the gap.
+
+### Student pairs (shared set) and open student decisions
+`--write-pairs` writes `student_pairs.jsonl` rows for frames where **both** modes' best overlap is >= `--pair-iou`
+(default 0.5), with `det_image`, `det_video`, `iou_image`, `iou_video`. Both arms must train on exactly this file so
+they see identical frames; at the default this is the shared set at tau = 0.5. `student/dataset.py` is unchanged: it still
+requires both detection indices >= 0 and does not read the iou fields, which is correct for the shared set. Not built
+(decide after seeing the teacher results): training each arm on its own found frames, a size-matched subsample control,
+a different training tau (use `--pair-iou`, e.g. 0.2), and multiple seeds. Soft-target temperatures
+(`calibration.py`) were fit on the old per-frame-target data and must be refit on the new train/validation frames.
+Compare `iou_image` vs `iou_video` of the shared pairs with `threshold_sweep.py`'s "both" count to see how large the
+shared set is before training.
