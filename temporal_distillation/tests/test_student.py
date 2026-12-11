@@ -368,3 +368,165 @@ def test_soft_teacher_targets(prepared):
                         pred.score, pred.box_xyxy, logits, "logit", pred.prompts).save(io.pred_path(str(teacher), "video", "v0"))
     sv = DistillationDataset(root, teacher, pairs, "video", soft=True)[0]["teacher_mask"]
     assert np.array_equal(sv > 0.5, DistillationDataset(root, teacher, pairs, "video")[0]["teacher_mask"]) and sv.max() > 0.98
+
+
+def fixed_teacher_data(prepared, image_hit, video_hit):
+    root, teacher, pairs = prepared
+    path = root / "manifest.json"
+    manifest = json.loads(path.read_text())
+    for video in manifest["videos"].values():
+        video["target_object_id"] = 1
+    path.write_text(json.dumps(manifest))
+    for mode, hit in (("image", image_hit), ("video", video_hit)):
+        path = io.pred_path(teacher, mode, "v0")
+        pred = io.VideoPredictions.load(path)
+        if mode == "image":
+            pred.mask_data.fill(0.1)
+            # Only one overlapping pixel, below the legacy matching cutoff.
+            if hit:
+                pred.mask_data[0, 2, 3] = .9
+            else:
+                pred.mask_data[0, 0, 0] = .9
+        elif hit:
+            pred.mask_data = np.where(pred.mask_data, 1., -1.).astype(np.float16)
+            pred.mask_kind = "logit"
+        else:
+            for field in ("frame_idx", "inst_id", "prompt_idx", "score", "box_xyxy", "mask_data"):
+                setattr(pred, field, getattr(pred, field)[:0])
+        pred.save(path)
+    return root, teacher, pairs.parent / "train_targets.jsonl"
+
+
+@pytest.mark.parametrize("image_hit,video_hit", [(True, True), (False, True), (True, False), (False, False)])
+def test_prepare_all_instances(prepared, image_hit, video_hit):
+    from temporal_distillation.student.prepare import prepare
+    root, teacher, path = fixed_teacher_data(prepared, image_hit, video_hit)
+    report = prepare(root, teacher, path)
+    row = json.loads(path.read_text())
+    for mode, hit in (("image", image_hit), ("video", video_hit)):
+        assert row["det_" + mode] == (0 if hit else -1)
+        assert report["overall"][mode]["coverage"] == int(hit)
+        ds = DistillationDataset(root, teacher, path, mode, soft=True, sample_policy="all")
+        mask = ds[0]["teacher_mask"]
+        assert mask.dtype == np.float32
+        if hit:
+            expected = .9 if mode == "image" else 1 / (1 + np.exp(-1))
+            assert mask[2, 3] == pytest.approx(expected, abs=.001)
+        else:
+            assert not mask.any()
+            logit = torch.ones(mask.shape, requires_grad=True)
+            bce_loss([logit], [ds[0]]).backward()
+            assert torch.all(logit.grad > 0)
+    for change in (dict(frame_idx=999), dict(det_image=100)):
+        path.write_text(json.dumps(dict(row, **change)))
+        ds = DistillationDataset(root, teacher, path, "image", soft=True, sample_policy="all")
+        with pytest.raises(ValueError, match="reference"):
+            ds[0]
+    for contents in ("", (json.dumps(row) + "\n") * 2):
+        path.write_text(contents)
+        with pytest.raises(ValueError):
+            DistillationDataset(root, teacher, path, "image", soft=True, sample_policy="all")
+    Path(io.pred_path(teacher, "video", "v0")).unlink()
+    with pytest.raises(FileNotFoundError):
+        prepare(root, teacher, path)
+
+
+def test_fixed_student_workflow(prepared, fake_model_zoo, tmp_path, monkeypatch):
+    from temporal_distillation.student import prepare, train, evaluate
+    from temporal_distillation.compare import main as compare
+
+    root, teacher, targets = fixed_teacher_data(prepared, True, False)
+    prepare.prepare(root, teacher, targets)
+    checkpoint, _ = fake_model_zoo
+    config = yaml.safe_load((Path(__file__).parents[2] / "config/student_sailvos.yaml").read_text())
+    runs, results = tmp_path / "runs", tmp_path / "results"
+    config["paths"] = dict(data_root=str(root), teacher_root=str(teacher), pairs=str(targets),
+                           pretrained_checkpoint=str(checkpoint), output_root=str(runs))
+    config["training"].update(epochs=2, num_workers=0)
+    path = tmp_path / "train.yaml"
+    path.write_text(yaml.safe_dump(config))
+    for mode in ("image", "video"):
+        train_args = ["train", "--config", str(path), "--teacher-mode", mode, "--device", "cpu"]
+        monkeypatch.setattr(sys, "argv", train_args)
+        train.main()
+        monkeypatch.setattr(sys, "argv", train_args + ["--resume"])
+        train.main()
+        monkeypatch.setattr(sys, "argv", ["eval", "--model", mode, "--checkpoint", str(runs / mode / "best.pt"),
+                            "--device", "cpu", "--data-root", str(root), "--out-dir", str(results)])
+        evaluate.main()
+    files = sorted(results.glob("*.jsonl"))
+    monkeypatch.setattr(sys, "argv", ["compare", "--results", *map(str, files), "--data-root", str(root),
+                        "--student-root", str(runs), "--output", str(results / "summary.json")])
+    compare()
+    report = json.loads((results / "summary.json").read_text())
+    assert report["improvements"]["overall"]["valid_replicates"] == 10000
+    diagnostics = json.loads(targets.with_name("train_target_diagnostics.json").read_text())
+    assert report["teacher_supervision"] == diagnostics
+    markdown = (results / "summary.md").read_text()
+    student, teacher_section = markdown.split("## Teacher supervision on the training set")
+    assert "Student performance on the held-out test set" in student and "ΔBF1" in student
+    assert "Δcoverage (95% CI)" in teacher_section
+    assert "| overall | 0 | 1 | 0 | 0 |" in teacher_section
+    for file in files:
+        row = json.loads(file.read_text())
+        file.write_text(json.dumps(dict(row, frame="wrong")))
+    with pytest.raises(ValueError, match="selection"):
+        compare()
+
+
+def test_prepare_rejects_invalid_soft_artifact(prepared):
+    from temporal_distillation.student.prepare import prepare
+    root, teacher, targets = fixed_teacher_data(prepared, False, False)
+    path = io.pred_path(teacher, "image", "v0")
+    pred = io.VideoPredictions.load(path)
+    pred.mask_data.fill(np.nan)
+    pred.save(path)
+    with pytest.raises(ValueError, match="Invalid soft mask"):
+        prepare(root, teacher, targets)
+    pred.mask_kind = "binary"
+    pred.save(path)
+    with pytest.raises(ValueError, match="soft teacher"):
+        prepare(root, teacher, targets)
+    assert not targets.exists()
+
+
+def test_teacher_intervals_include_all_miss_videos():
+    from temporal_distillation.student.prepare import supervision_diagnostics
+
+    miss = dict(video="a", bin="low", iou_image=0., iou_video=0., det_image=-1, det_video=-1)
+    hit = dict(video="b", bin="high", iou_image=.75, iou_video=0., det_image=0, det_video=-1)
+    report = supervision_diagnostics([miss, miss, hit])
+    overall = report["overall"]["video_minus_image"]
+    assert report["bootstrap"] == dict(unit="training_video", replicates=10000, seed=0)
+    assert overall["valid_replicates"] == 10000
+    assert overall["video_count"] == 2 and overall["instance_count"] == 3
+    assert overall["best_iou"] == dict(delta_pp=-25., ci95_pp=[-75., 0.])
+    assert overall["coverage"]["delta_pp"] == pytest.approx(-100 / 3)
+    assert overall["coverage"]["ci95_pp"] == [-100., 0.]
+    high = report["high"]["video_minus_image"]
+    assert 0 < high["valid_replicates"] < 10000
+    assert high["best_iou"]["ci95_pp"] == [-75., -75.]
+    medium = report["medium"]["video_minus_image"]
+    assert medium["valid_replicates"] == 0 and medium["coverage"]["ci95_pp"] is None
+
+
+def test_parallel_prepare_matches_serial(prepared):
+    import shutil
+    from temporal_distillation.student.prepare import prepare
+
+    root, teacher, path = fixed_teacher_data(prepared, True, False)
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["videos"]["second"] = manifest["videos"]["v0"]
+    manifest_path.write_text(json.dumps(manifest))
+    for folder in ("JPEGImages", "Annotations"):
+        shutil.copytree(root / folder / "v0", root / folder / "second")
+    for mode in ("image", "video"):
+        shutil.copy(io.pred_path(teacher, mode, "v0"), io.pred_path(teacher, mode, "second"))
+
+    serial = prepare(root, teacher, path)
+    expected = path.read_bytes()
+    parallel = prepare(root, teacher, path, workers=2)
+    assert parallel == serial
+    assert path.read_bytes() == expected
+    assert [json.loads(line)["video"] for line in path.read_text().splitlines()] == ["second", "v0"]

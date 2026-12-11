@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import shutil
@@ -63,10 +64,14 @@ def bce_loss(logits, samples):
     return torch.stack(losses).mean()
 
 
-def train_epoch(model, loader, optimizer, scaler, device, amp):
+def train_epoch(model, loader, optimizer, scaler, device, amp, order_hash=None):
     model.train()
     total = count = 0
     for batch in loader:
+        if order_hash is not None:
+            for sample in batch:
+                key = [sample[k] for k in ("video", "frame", "gt_id")]
+                order_hash.update((json.dumps(key) + "\n").encode())
         optimizer.zero_grad(set_to_none=True)
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
             loss = bce_loss(model(batch), batch)
@@ -211,7 +216,7 @@ def main():
     if not a.resume and any((out / n).exists() for n in ("last.pt", "best.pt", "metrics.jsonl")):
         raise FileExistsError(f"Existing run in {out}; use --resume or another output root")
     train_data = DistillationDataset(p["data_root"], p["teacher_root"], p["pairs"], teacher_mode,
-                                   soft=cfg["teacher_targets"] == "soft")
+                                   soft=cfg["teacher_targets"] == "soft", sample_policy=cfg.get("sample_policy", "paired"))
     val_data = ValidationDataset(p["data_root"])
     generator = torch.Generator().manual_seed(cfg["seed"])
     sampler = VideoShuffleSampler(train_data.records, generator)
@@ -221,6 +226,18 @@ def main():
     val_loader = DataLoader(val_data, shuffle=False, **loader_args)
     model = Student.from_pretrained(p["pretrained_checkpoint"],
                                     decoder_init=cfg["decoder_init"]).to(device)
+    if train_data.all_instances:
+        digest = hashlib.sha256()
+        for name, value in sorted(model.sam.mask_decoder.state_dict().items()):
+            digest.update(name.encode())
+            digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+        provenance = dict(initial_decoder_sha256=digest.hexdigest(),
+                          manifest_sha256=hashlib.sha256(Path(p["pairs"]).read_bytes()).hexdigest())
+        provenance_path = out / "provenance.json"
+        if a.resume and json.loads(provenance_path.read_text()) != provenance:
+            raise ValueError("Decoder initialization or training manifest changed on resume")
+        if not a.resume:
+            provenance_path.write_text(json.dumps(provenance, indent=2))
     optimizer = torch.optim.AdamW(model.sam.mask_decoder.parameters(), lr=t["learning_rate"],
                                   weight_decay=t["weight_decay"])
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
@@ -251,9 +268,12 @@ def main():
           f"{sum(p.numel() for p in model.parameters() if p.requires_grad):,} trainable parameters", flush=True)
     for epoch in range(start, t["epochs"] + 1):
         tick = time.monotonic()
-        loss = train_epoch(model, train_loader, optimizer, scaler, device, amp)
+        order_hash = hashlib.sha256() if train_data.all_instances else None
+        loss = train_epoch(model, train_loader, optimizer, scaler, device, amp, order_hash)
         metrics = dict(epoch=epoch, train_loss=loss, **validate(model, val_loader, device, amp),
                        learning_rate=optimizer.param_groups[0]["lr"], epoch_seconds=time.monotonic() - tick)
+        if order_hash is not None:
+            metrics["order_sha256"] = order_hash.hexdigest()
         improved = metrics["val_iou"] > best
         metrics["is_best"] = improved
         if improved:

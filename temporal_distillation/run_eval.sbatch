@@ -20,12 +20,17 @@ import sys
 import yaml
 
 config = Path(sys.argv[1])
-path_keys = ("data_root", "student_root", "teacher_root", "eval_out_dir")
+path_keys = ("data_root", "student_root", "eval_out_dir")
 try:
     contents = config.read_text()
     settings = yaml.safe_load(contents)
     if not isinstance(settings, dict):
         raise ValueError("expected a YAML mapping")
+    student_only = settings.get("student_only", False)
+    if type(student_only) is not bool:
+        raise ValueError("student_only must be true or false")
+    if not student_only:
+        path_keys += ("teacher_root",)
     for key in path_keys:
         if not isinstance(settings.get(key), str) or not settings[key].strip():
             raise ValueError(f"{key} must be a nonempty path")
@@ -51,13 +56,17 @@ try:
     if pretrained_decoder_init == "random" and pretrained_checkpoint is None:
         raise ValueError("random pretrained_decoder_init requires pretrained_checkpoint")
 
-    data_root, student_root, teacher_root, out = (Path(settings[key]) for key in path_keys)
+    data_root, student_root, out = (Path(settings[key]) for key in path_keys[:3])
     for path in (data_root / "manifest.json", student_root / "image/best.pt", student_root / "video/best.pt"):
         if not path.is_file():
             raise ValueError(f"missing input file {path}")
-    for directory in (("masks",) if teacher_format == "packed" else ("image", "video")):
-        if not (teacher_root / directory).is_dir():
-            raise ValueError(f"missing teacher directory {teacher_root / directory}")
+    if not student_only:
+        teacher_root = Path(settings["teacher_root"])
+        for directory in (("masks",) if teacher_format == "packed" else ("image", "video")):
+            if not (teacher_root / directory).is_dir():
+                raise ValueError(f"missing teacher directory {teacher_root / directory}")
+    elif pretrained_checkpoint or include_benchmarks:
+        raise ValueError("student_only requires only the two distilled students")
     out.mkdir(parents=True, exist_ok=True)
 except (OSError, ValueError, yaml.YAMLError) as error:
     sys.exit(f"{config}: {error}")
@@ -68,7 +77,7 @@ logs.mkdir(exist_ok=True)
 
 env = os.environ.copy()
 env.update({key.upper(): settings[key] for key in path_keys})
-env.update(REPO=str(Path.cwd()), TEACHER_FORMAT=teacher_format, BATCH_SIZE=str(batch_size),
+env.update(STUDENT_ONLY=str(int(student_only)), REPO=str(Path.cwd()), TEACHER_FORMAT=teacher_format, BATCH_SIZE=str(batch_size),
            RUN_BENCHMARK=str(int(include_benchmarks)),
            PRETRAINED_DECODER_INIT=pretrained_decoder_init,
            PRETRAINED_CHECKPOINT=pretrained_checkpoint or "")
@@ -82,6 +91,8 @@ def submit(label, script, *options):
     return job
 
 student = submit("Student evaluation", "student/run_eval.sbatch")
-teacher = submit("Teacher evaluation", "teacher/run_eval.sbatch")
-submit("Summary", "run_compare.sbatch", "--kill-on-invalid-dep=yes", f"--dependency=afterok:{student}:{teacher}")
+dependencies = student
+if not student_only:
+    dependencies += ":" + submit("Teacher evaluation", "teacher/run_eval.sbatch")
+submit("Summary", "run_compare.sbatch", "--kill-on-invalid-dep=yes", f"--dependency=afterok:{dependencies}")
 PY

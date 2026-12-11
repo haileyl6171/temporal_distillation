@@ -1,16 +1,17 @@
 """Aggregate per-instance held-out results and optionally compare full-clip benchmarks."""
 import argparse
 import json
+import yaml
 from collections import defaultdict
 from pathlib import Path
 from statistics import stdev
 
-from .metrics import BINS, bootstrap_ci, summarize
+from .metrics import BINS, bootstrap_ci, summarize, student_differences
 
 MODELS = ("teacher_image", "teacher_video", "student_pretrained", "student_image", "student_video")
 
 
-def compare(paths):
+def compare(paths, expected_population=None):
     results, expected = {}, None
     teacher_matching = {}
     scores = {}
@@ -25,13 +26,22 @@ def compare(paths):
                 or any(r["model"] != name or r.get("matching_protocol") != protocol for r in rows)
                 or name not in MODELS or name in results):
             raise ValueError(f"Invalid or duplicate results: {path}")
+        if expected_population is not None and keys != expected_population:
+            raise ValueError(f"Evaluation instances differ from fixed selection: {path}")
+        if any(not 0 <= r[m] <= 1 for r in rows for m in ("iou", "boundary_f1")):
+            raise ValueError(f"Invalid metric values: {path}")
         if expected is not None and keys != expected:
             raise ValueError(f"Evaluation instances or bins differ: {path}")
         expected = keys
         results[name] = summarize(rows)
-        scores[name] = {(r["video"], r["frame"], r["gt_id"]): r["iou"] for r in rows}
+        scores[name] = {(r["video"], r["frame"], r["gt_id"]): r for r in rows}
         if name.startswith("teacher_") and protocol is not None:
             teacher_matching[name] = protocol
+    if set(results) == {"student_image", "student_video"}:
+        if any(level not in BINS for level in expected.values()):
+            raise ValueError("Invalid student occlusion bins")
+        return dict(accuracy=results, bootstrap=dict(seed=0, replicates=10000),
+                    improvements=student_differences(scores["student_image"], scores["student_video"], expected))
     required = set(MODELS) - {"student_pretrained"}
     if not required <= results.keys():
         raise ValueError(f"Missing models: {sorted(required - results.keys())}")
@@ -41,7 +51,7 @@ def compare(paths):
         deltas_by_bin = {group: [] for group in improvements}
         deltas_by_video = {group: defaultdict(list) for group in improvements}
         for key, bin_name in expected.items():
-            delta = video[key] - image[key]
+            delta = video[key]["iou"] - image[key]["iou"]
             deltas_by_bin["overall"].append(delta)
             deltas_by_video["overall"][key[0]].append(delta)
             if bin_name in BINS:
@@ -87,6 +97,56 @@ def markdown_report(report):
     def fmt_ci(bounds):
         return "—" if bounds is None else f"[{fmt(bounds[0])}, {fmt(bounds[1])}]"
 
+    def population(counts):
+        return f"{counts['video_count']:,} videos / {counts['instance_count']:,} targets"
+
+    if "bootstrap" in report:
+        teacher = report.get("teacher_supervision")
+        lines = ["# Held-out student comparison", ""]
+        if teacher is not None:
+            test = population(report["improvements"]["overall"])
+            lines = ["# SAIL-VOS experiment summary", "", f"## Student performance on the held-out test set ({test})", "",
+                     "Both students receive a single frame and a ground-truth box.", ""]
+        lines += [
+                 "Video-minus-image differences and their pointwise 95% intervals are in percentage points. "
+                 "Intervals use 10,000 paired video resamples (seed 0), conditional on the checkpoints.", "",
+                 "| Group | Instances | Videos | Valid draws | Image mIoU | Video mIoU | ΔmIoU (95% CI) | "
+                 "Image BF1 | Video BF1 | ΔBF1 (95% CI) |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for group, stats in report["improvements"].items():
+            cells = [group, str(stats["instance_count"]), str(stats["video_count"]), str(stats["valid_replicates"])]
+            for metric in ("iou", "boundary_f1"):
+                for mode in ("image", "video"):
+                    cells.append(fmt(report["accuracy"]["student_" + mode][group][metric]))
+                cells.append(fmt(stats[metric]["delta_pp"]) + " " + fmt_ci(stats[metric]["ci95_pp"]))
+            lines.append("| " + " | ".join(cells) + " |")
+        if teacher is not None:
+            train = population(teacher["overall"]["video_minus_image"])
+            bootstrap = teacher["bootstrap"]
+            lines += ["", f"## Teacher supervision on the training set ({train})", "",
+                      "Both SAM 3 modes use a text prompt. Mean best-overlap IoU counts misses as zero. "
+                      "Coverage is the fraction of targets with positive overlap. Both scores are fractions. "
+                      f"Video-minus-image differences are in percentage points, with pointwise 95% intervals "
+                      f"from {bootstrap['replicates']:,} paired training-video resamples (seed {bootstrap['seed']}).", "",
+                      "| Group | Targets | Videos | Valid draws | Image IoU | Video IoU | ΔIoU (95% CI) | "
+                      "Image coverage | Video coverage | Δcoverage (95% CI) |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+            for group in ("overall", *BINS):
+                stats = teacher[group]
+                paired = stats["video_minus_image"]
+                cells = [group, str(stats["count"]), str(paired["video_count"]), str(paired["valid_replicates"])]
+                for metric, delta in (("mean_iou", "best_iou"), ("coverage", "coverage")):
+                    cells.extend(fmt(stats[mode][metric]) for mode in ("image", "video"))
+                    cells.append(fmt(paired[delta]["delta_pp"]) + " " + fmt_ci(paired[delta]["ci95_pp"]))
+                lines.append("| " + " | ".join(cells) + " |")
+            lines += ["", "### Training target counts by detection outcome", "",
+                      "| Group | Both found | Image only | Video only | Neither found |",
+                      "|---|---:|---:|---:|---:|"]
+            for group in ("overall", *BINS):
+                joint = teacher[group]["joint"]
+                cells = [group, *(str(joint[k]) for k in ("both", "image_only", "video_only", "neither"))]
+                lines.append("| " + " | ".join(cells) + " |")
+        return "\n".join(lines) + "\n"
+
     lines = ["# Held-out evaluation", "", "## Segmentation accuracy", "",
              "Scores are shown as mean ± sample standard deviation where available.", "",
              "| Model | mIoU | Boundary F1 | Low IoU | Medium IoU | High IoU |",
@@ -120,19 +180,51 @@ def markdown_report(report):
     return "\n".join(lines) + "\n"
 
 
+def verify_training(root):
+    """Verify the paired runs and return their common training manifest path."""
+    paired = []
+    for mode in ("image", "video"):
+        folder = Path(root) / mode
+        config = yaml.safe_load((folder / "config.yaml").read_text())
+        if config.pop("teacher_mode") != mode or config.get("sample_policy") != "all":
+            raise ValueError(f"Unexpected training config: {folder}")
+        config["paths"].pop("output_root")
+        provenance = json.loads((folder / "provenance.json").read_text())
+        orders = [json.loads(line) for line in (folder / "metrics.jsonl").read_text().splitlines()]
+        if [r["epoch"] for r in orders] != list(range(1, config["training"]["epochs"] + 1)):
+            raise ValueError(f"Incomplete training history: {folder}")
+        paired.append((config, provenance["manifest_sha256"], provenance["initial_decoder_sha256"],
+                       [r["order_sha256"] for r in orders]))
+    if paired[0] != paired[1]:
+        raise ValueError("Student settings, manifests, initialization or sample orders differ")
+    return Path(config["paths"]["pairs"])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--results", nargs="+", required=True)
     p.add_argument("--benchmarks", nargs="+", default=[])
     p.add_argument("--output", required=True)
+    p.add_argument("--student-root", help="verify paired all-instance training runs")
+    p.add_argument("--data-root", help="check results against the fixed eval selection")
     a = p.parse_args()
-    report = compare(a.results)
+    expected = None
+    if a.data_root:
+        from .student.dataset import fixed_population, _manifest
+        expected = fixed_population(_manifest(a.data_root), "eval")
+    report = compare(a.results, expected)
+    if a.student_root:
+        manifest = verify_training(a.student_root)
+        if "bootstrap" in report:
+            diagnostics = manifest.with_name("train_target_diagnostics.json")
+            report["teacher_supervision"] = json.loads(diagnostics.read_text())
     if a.benchmarks:
         report["efficiency"] = compare_benchmarks(a.benchmarks)
     text = json.dumps(report, indent=2, allow_nan=False)
+    markdown = markdown_report(report)
     Path(a.output).parent.mkdir(parents=True, exist_ok=True)
     Path(a.output).write_text(text + "\n")
-    Path(a.output).with_suffix(".md").write_text(markdown_report(report))
+    Path(a.output).with_suffix(".md").write_text(markdown)
     print(text)
 
 

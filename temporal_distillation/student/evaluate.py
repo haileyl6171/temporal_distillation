@@ -111,6 +111,10 @@ def main():
         data = ValidationDataset(a.data_root, split="eval")
         loader = DataLoader(data, batch_size=a.batch_size, num_workers=a.num_workers, collate_fn=collate_samples)
         rows = evaluate(model, loader, device, amp, name)
+        expected = {(v, f, gid): level for v, f, gid, level in data.records}
+        observed = {(r["video"], r["frame"], r["gt_id"]): r["bin"] for r in rows}
+        if len(rows) != len(expected) or observed != expected:
+            raise ValueError("Evaluated instances differ from the held-out selection")
         (out / f"{name}_eval.jsonl").write_text("".join(json.dumps(r, allow_nan=False) + "\n" for r in rows))
         report = summarize(rows)
     print(json.dumps(report, indent=2))

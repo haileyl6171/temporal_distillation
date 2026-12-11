@@ -12,9 +12,13 @@
 set -euo pipefail
 
 cd "${REPO:-$SLURM_SUBMIT_DIR}"
-TEACHER_ROOT=${TEACHER_ROOT:?set TEACHER_ROOT to the SAM 3 predictions directory}
 EVAL_OUT_DIR=${EVAL_OUT_DIR:-eval_outputs}
-teacher_results="$TEACHER_ROOT"
+if [[ ${STUDENT_ONLY:-0} == 1 ]]; then
+    exec srun .venv/bin/python -m temporal_distillation.compare \
+        --results "$EVAL_OUT_DIR"/student_{image,video}_eval.jsonl \
+        --data-root "$DATA_ROOT" --student-root "$STUDENT_ROOT" --output "$EVAL_OUT_DIR/summary.json"
+fi
+teacher_results="${TEACHER_ROOT:?set TEACHER_ROOT to the SAM 3 predictions directory}"
 if [[ ${TEACHER_FORMAT:-raw} == packed ]]; then teacher_results="$EVAL_OUT_DIR"; fi
 args=(--results "$teacher_results"/teacher_{image,video}_eval.jsonl
       "$EVAL_OUT_DIR"/student_{image,video}_eval.jsonl)

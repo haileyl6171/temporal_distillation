@@ -92,3 +92,17 @@ def test_comparison_bootstrap_report(tmp_path):
     assert "[0.0000, 0.3000]" in markdown_report(result)
     assert "[-0.1000, 0.2000]" in markdown_report(result)
     json.dumps(result, allow_nan=False)
+
+
+def test_student_differences_common_draws():
+    from temporal_distillation.metrics import student_differences
+    bins = {("a", "0", 1): "low", ("a", "1", 1): "low", ("b", "0", 1): "high"}
+    image = {k: dict(iou=0., boundary_f1=1.) for k in bins}
+    video = {k: dict(iou=float(k[0] == "b"), boundary_f1=float(k[0] == "a")) for k in bins}
+    stats = student_differences(image, video, bins, n_boot=1, seed=1)
+    assert stats["overall"]["iou"]["ci95_pp"] == pytest.approx([100/3, 100/3])
+    assert stats["overall"]["boundary_f1"]["ci95_pp"] == pytest.approx([-100/3, -100/3])
+    assert stats["medium"]["valid_replicates"] == 0
+    stats = student_differences(image, video, bins)
+    assert stats["overall"]["iou"]["ci95_pp"] == [0, 100]
+    assert 0 < stats["high"]["valid_replicates"] < 10000

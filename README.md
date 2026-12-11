@@ -302,3 +302,49 @@ Both pipelines warm up on the first complete clip, synchronize CUDA around each 
 Omit the `--benchmarks` line if not benchmarking. The aggregator checks identical object-frame keys and occlusion bins across models; benchmark reports must share the same GPU name and clip list/frame counts. It reports overall and per-bin IoU, boundary F1, sample counts, teacher/student video-minus-image IoU differences, and optional efficiency metrics. It also writes a Markdown results table beside the JSON. Missing bins are null. Results from fake models are for tests only.
 
 Run tests with `python -m pytest -q temporal_distillation/tests`.
+
+## SAIL-VOS soft-label student experiment
+
+Run from the repository root with the student environment and EfficientViT checkout installed.
+Set the scratch paths in `config/student_sailvos.yaml` and `config/eval_sailvos.yaml` for your cluster.
+Both configs must use the same prepared data directory, and the evaluation `student_root` must
+match the training `output_root`. Use a fresh output root for a new experiment.
+
+```bash
+mkdir -p logs
+prep_job=$(sbatch --parsable temporal_distillation/student/run_prepare.sbatch config/student_sailvos.yaml)
+```
+
+The preparation job requests eight CPUs and processes up to eight videos concurrently.
+Preparation reads the fixed selection and raw `image/<video>.npz` and `video/<video>.npz`
+predictions. It assumes both teachers processed the selected frames with the agreed prompts
+and stored genuine probabilities or logits. The artifacts do not record a per-frame processing
+receipt. The script writes the shared 2,000-row `train_targets.jsonl` at `paths.pairs`
+and a sibling `train_target_diagnostics.json` with coverage, misses, and IoU by mode and bin.
+Each group's `video_minus_image` entry reports differences in best-overlap IoU and
+positive-overlap coverage in percentage points, with pointwise 95% percentile intervals.
+The bootstrap draws 80 training videos with replacement 10,000 times (seed 0), keeps
+both-teacher misses, and weights each sampled target frame equally. Each bin records
+how many draws contained at least one of its frames.
+A processed target with zero overlap contributes a zero mask to the ordinary training loss.
+
+In the same shell, queue both training jobs and evaluation. Each training job waits for preparation to succeed.
+
+```bash
+image_job=$(sbatch --parsable --dependency="afterok:${prep_job%%;*}" --export=ALL,TEACHER_MODE=image temporal_distillation/student/run_train.sbatch config/student_sailvos.yaml)
+video_job=$(sbatch --parsable --dependency="afterok:${prep_job%%;*}" --export=ALL,TEACHER_MODE=video temporal_distillation/student/run_train.sbatch config/student_sailvos.yaml)
+sbatch --dependency="afterok:${image_job%%;*}:${video_job%%;*}" temporal_distillation/run_eval.sbatch config/eval_sailvos.yaml
+```
+
+Evaluation uses each arm's `best.pt` and the fixed held-out targets. The comparison checks
+both training configurations, initial decoder hashes, manifest hashes and each epoch's
+sample order. Find `student_{image,video}_eval.jsonl`, `summary.json` and `summary.md`
+in the configured `eval_out_dir`. The paired differences for IoU and boundary F1 are in
+percentage points, with intervals from 10,000 paired video bootstrap draws.
+
+The SAIL-VOS summary leads with held-out student performance and includes a second
+section for teacher supervision on the training set. The comparison job reads
+`train_target_diagnostics.json` beside the manifest recorded in the training configs.
+The Markdown shows teacher best-overlap IoU, coverage, paired differences with
+confidence intervals, and joint detection counts. The JSON includes the original
+diagnostics under `teacher_supervision`.

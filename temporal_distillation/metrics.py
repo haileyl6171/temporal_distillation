@@ -58,3 +58,38 @@ def bootstrap_ci(deltas_by_video, n_boot=10000, seed=42):
     indices = rng.integers(0, len(groups), size=(n_boot, len(groups)))
     means = sums[indices].sum(axis=1) / counts[indices].sum(axis=1)
     return np.percentile(means, [2.5, 97.5]).tolist()
+
+
+def student_differences(image, video, bins, n_boot=10000, seed=0):
+    metrics = ("iou", "boundary_f1")
+    rows = []
+    for key, level in bins.items():
+        differences = {metric: video[key][metric] - image[key][metric] for metric in metrics}
+        rows.append(dict(video=key[0], bin=level, **differences))
+    return paired_video_bootstrap(rows, metrics, n_boot, seed)
+
+
+def paired_video_bootstrap(rows, metrics, n_boot=10000, seed=0):
+    """Bootstrap mean per-instance differences, sharing whole-video draws across metrics and bins."""
+    videos = {v: i for i, v in enumerate(sorted({row["video"] for row in rows}))}
+    draws = np.random.default_rng(seed).integers(len(videos), size=(n_boot, len(videos)))
+    report = {}
+    for group in ("overall", *BINS):
+        counts = np.zeros(len(videos), dtype=int)
+        sums = np.zeros((len(videos), len(metrics)))
+        for row in rows:
+            if group == "overall" or row["bin"] == group:
+                i = videos[row["video"]]
+                counts[i] += 1
+                for j, metric in enumerate(metrics):
+                    sums[i, j] += row[metric]
+        totals = counts[draws].sum(axis=1)
+        valid = totals > 0
+        stats = dict(instance_count=int(counts.sum()), video_count=int(np.count_nonzero(counts)),
+                     valid_replicates=int(valid.sum()))
+        for j, metric in enumerate(metrics):
+            means = 100 * sums[:, j][draws[valid]].sum(axis=1) / totals[valid]
+            stats[metric] = dict(delta_pp=100*sums[:, j].sum()/counts.sum() if counts.any() else None,
+                                 ci95_pp=np.percentile(means, [2.5, 97.5]).tolist() if means.size else None)
+        report[group] = stats
+    return report
