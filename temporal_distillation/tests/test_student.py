@@ -370,6 +370,25 @@ def test_soft_teacher_targets(prepared):
     assert np.array_equal(sv > 0.5, DistillationDataset(root, teacher, pairs, "video")[0]["teacher_mask"]) and sv.max() > 0.98
 
 
+def test_soft_targets_with_temperature(prepared):
+    root, teacher, pairs = prepared
+    temps = {"image": 2.0, "video": 2.0}
+    raw = DistillationDataset(root, teacher, pairs, "image", soft=True)[0]["teacher_mask"]
+    cal = DistillationDataset(root, teacher, pairs, "image", soft=True, temperatures=temps)[0]["teacher_mask"]
+    # image probabilities are 0.9 inside and 0.1 outside; T=2 gives sigmoid(logit(p) / 2)
+    assert cal.dtype == np.float32 and np.array_equal(cal > 0.5, raw > 0.5)
+    assert np.isclose(cal.max(), 1 / (1 + np.exp(-np.log(9) / 2)), atol=1e-3) and cal.max() < raw.max()
+    # video logits are +-4 here; sigmoid(4 / 2) after scaling
+    pred = io.VideoPredictions.load(io.pred_path(str(teacher), "video", "v0"))
+    logits = (pred.mask_data.astype(np.float32) * 8 - 4).astype(np.float16)
+    io.VideoPredictions("video", pred.frame_names, pred.frame_hw, pred.frame_idx, pred.inst_id, pred.prompt_idx,
+                        pred.score, pred.box_xyxy, logits, "logit", pred.prompts).save(io.pred_path(str(teacher), "video", "v0"))
+    sv = DistillationDataset(root, teacher, pairs, "video", soft=True, temperatures=temps)[0]["teacher_mask"]
+    assert np.isclose(sv.max(), 1 / (1 + np.exp(-2.0)), atol=1e-3)
+    with pytest.raises(ValueError, match="soft"):
+        DistillationDataset(root, teacher, pairs, "image", temperatures=temps)
+
+
 def fixed_teacher_data(prepared, image_hit, video_hit):
     root, teacher, pairs = prepared
     path = root / "manifest.json"

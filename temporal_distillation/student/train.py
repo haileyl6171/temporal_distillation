@@ -18,6 +18,7 @@ from torch.utils.data import DataLoader, Sampler
 
 from .dataset import BINS, DistillationDataset, ValidationDataset, collate_samples
 from .model import MODEL_NAME, Student
+from .temperature import load_temperatures
 
 
 class VideoShuffleSampler(Sampler):
@@ -155,7 +156,7 @@ def parse_args():
     p.add_argument("--teacher-mode", choices=("image", "video"), help="override teacher_mode from the YAML")
     p.add_argument("--teacher-targets", choices=("binary", "soft"),
                    help="binary: thresholded teacher masks (default); soft: teacher probabilities")
-    for name in ("data-root", "teacher-root", "pairs", "pretrained-checkpoint", "output-root"):
+    for name in ("data-root", "teacher-root", "pairs", "pretrained-checkpoint", "output-root", "calibration"):
         p.add_argument(f"--{name}")
     for name in ("epochs", "batch-size", "num-workers", "seed"):
         p.add_argument(f"--{name}", type=int)
@@ -186,10 +187,14 @@ def resolve_config(a):
         if value is not None:
             cfg["training"][name] = value
     paths = cfg["paths"]
-    for name in ("data_root", "teacher_root", "pairs", "pretrained_checkpoint", "output_root"):
+    for name in ("data_root", "teacher_root", "pairs", "pretrained_checkpoint", "output_root", "calibration"):
         value = getattr(a, name)
         if value is not None:
             paths[name] = value
+    if paths.get("calibration") is None:
+        paths.pop("calibration", None)      # optional: calibration_temperatures.json for soft targets
+    elif cfg["teacher_targets"] != "soft":
+        raise ValueError("calibration applies to soft targets only")
     if paths.get("pairs") is None:
         paths["pairs"] = Path(paths["teacher_root"]) / "student_pairs.jsonl"
     cfg["paths"] = {k: str(Path(v).expanduser().resolve()) for k, v in paths.items()}
@@ -215,8 +220,10 @@ def main():
         raise FileNotFoundError(out / "last.pt")
     if not a.resume and any((out / n).exists() for n in ("last.pt", "best.pt", "metrics.jsonl")):
         raise FileExistsError(f"Existing run in {out}; use --resume or another output root")
+    temperatures = load_temperatures(p["calibration"]) if p.get("calibration") else None
     train_data = DistillationDataset(p["data_root"], p["teacher_root"], p["pairs"], teacher_mode,
-                                   soft=cfg["teacher_targets"] == "soft", sample_policy=cfg.get("sample_policy", "paired"))
+                                   soft=cfg["teacher_targets"] == "soft", sample_policy=cfg.get("sample_policy", "paired"),
+                                   temperatures=temperatures)
     val_data = ValidationDataset(p["data_root"])
     generator = torch.Generator().manual_seed(cfg["seed"])
     sampler = VideoShuffleSampler(train_data.records, generator)
@@ -232,7 +239,8 @@ def main():
             digest.update(name.encode())
             digest.update(value.detach().cpu().contiguous().numpy().tobytes())
         provenance = dict(initial_decoder_sha256=digest.hexdigest(),
-                          manifest_sha256=hashlib.sha256(Path(p["pairs"]).read_bytes()).hexdigest())
+                          manifest_sha256=hashlib.sha256(Path(p["pairs"]).read_bytes()).hexdigest(),
+                          temperature=None if temperatures is None else temperatures[teacher_mode])
         provenance_path = out / "provenance.json"
         if a.resume and json.loads(provenance_path.read_text()) != provenance:
             raise ValueError("Decoder initialization or training manifest changed on resume")
@@ -264,6 +272,7 @@ def main():
             shutil.copyfile(out / "last.pt", out / "best.tmp")
             (out / "best.tmp").replace(out / "best.pt")
     (out / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    print(f"temperature ({teacher_mode}): {None if temperatures is None else temperatures[teacher_mode]}", flush=True)
     print(f"{teacher_mode}: {len(train_data)} training pairs, {len(val_data)} GT validation instances; "
           f"{sum(p.numel() for p in model.parameters() if p.requires_grad):,} trainable parameters", flush=True)
     for epoch in range(start, t["epochs"] + 1):

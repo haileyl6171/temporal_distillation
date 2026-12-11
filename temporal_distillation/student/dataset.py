@@ -11,6 +11,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from ..teacher import io_utils as io
+from .temperature import temper_logits, temper_probs
 
 BINS = ("low", "medium", "high")
 
@@ -64,12 +65,17 @@ def collate_samples(samples):
 
 
 class DistillationDataset(Dataset):
-    def __init__(self, data_root, teacher_root, pairs_path, teacher_mode, soft=False, sample_policy="paired"):
+    def __init__(self, data_root, teacher_root, pairs_path, teacher_mode, soft=False, sample_policy="paired",
+                 temperatures=None):
         if teacher_mode not in ("image", "video"):
             raise ValueError("teacher_mode must be image or video")
         if sample_policy not in ("paired", "all") or (sample_policy == "all" and not soft):
             raise ValueError("All-instance supervision requires soft targets")
         self.all_instances = sample_policy == "all"
+        if temperatures is not None and not soft:
+            raise ValueError("Temperature scaling applies to soft targets only")
+        # {"image": T, "video": T} or None (raw teacher output); only this arm's mode is used
+        self.temperature = None if temperatures is None else float(temperatures[teacher_mode])
         self.soft = bool(soft)   # True: float32 probabilities in [0, 1] instead of thresholded bool masks
         self.root = str(data_root)
         self.teacher_root = str(teacher_root)
@@ -161,6 +167,10 @@ class DistillationDataset(Dataset):
             m = cv2.resize(pred.mask_data[det].astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
             if not np.isfinite(m).all():
                 raise ValueError(f"Nonfinite soft target: {v}/{frame}")
+            if self.temperature is not None:
+                if pred.mask_kind == "logit":
+                    return temper_logits(m, self.temperature)
+                return temper_probs(m, self.temperature)
             if pred.mask_kind == "logit":
                 m = 1.0 / (1.0 + np.exp(-np.clip(m, -30.0, 30.0)))
             return np.clip(m, 0.0, 1.0).astype(np.float32)
