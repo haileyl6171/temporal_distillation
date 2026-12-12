@@ -123,18 +123,18 @@ def markdown_report(report):
             train = population(teacher["overall"]["video_minus_image"])
             bootstrap = teacher["bootstrap"]
             lines += ["", f"## Teacher supervision on the training set ({train})", "",
-                      "Both SAM 3 modes use a text prompt. Mean best-overlap IoU counts misses as zero. "
-                      "Coverage is the fraction of targets with positive overlap. Both scores are fractions. "
+                      "IoU and boundary F1 use the best-overlap mask and count misses as zero. "
+                      "Coverage is the fraction of targets with positive overlap. Scores are fractions. "
                       f"Video-minus-image differences are in percentage points, with pointwise 95% intervals "
                       f"from {bootstrap['replicates']:,} paired training-video resamples (seed {bootstrap['seed']}).", "",
                       "| Group | Targets | Videos | Valid draws | Image IoU | Video IoU | ΔIoU (95% CI) | "
-                      "Image coverage | Video coverage | Δcoverage (95% CI) |",
-                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+                      "Image BF1 | Video BF1 | ΔBF1 (95% CI) | Image coverage | Video coverage | Δcoverage (95% CI) |",
+                      "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
             for group in ("overall", *BINS):
                 stats = teacher[group]
                 paired = stats["video_minus_image"]
                 cells = [group, str(stats["count"]), str(paired["video_count"]), str(paired["valid_replicates"])]
-                for metric, delta in (("mean_iou", "best_iou"), ("coverage", "coverage")):
+                for metric, delta in (("mean_iou", "best_iou"), ("boundary_f1", "boundary_f1"), ("coverage", "coverage")):
                     cells.extend(fmt(stats[mode][metric]) for mode in ("image", "video"))
                     cells.append(fmt(paired[delta]["delta_pp"]) + " " + fmt_ci(paired[delta]["ci95_pp"]))
                 lines.append("| " + " | ".join(cells) + " |")
@@ -180,8 +180,47 @@ def markdown_report(report):
     return "\n".join(lines) + "\n"
 
 
+def teacher_summary(paths):
+    """Score the saved training assignments using the same video draws as IoU."""
+    from .metrics import boundary_f1, paired_video_bootstrap
+    from .student.dataset import load_soft_predictions
+    from .teacher import io_utils as io
+
+    manifest = Path(paths["pairs"])
+    stats = json.loads(manifest.with_name("train_target_diagnostics.json").read_text())
+    records = [json.loads(line) for line in manifest.read_text().splitlines()]
+    by_video = defaultdict(list)
+    for row in records:
+        by_video[row["video"]].append(row)
+    for video, rows in by_video.items():
+        for mode in ("image", "video"):
+            pred = load_soft_predictions(paths["teacher_root"], mode, video)
+            for row in rows:
+                det = row[f"det_{mode}"]
+                score = 0.0
+                if det >= 0:
+                    if pred.frame_names[pred.frame_idx[det]] != row["frame"]:
+                        raise ValueError(f"Teacher assignment mismatch: {mode}/{video}/{det}")
+                    ids = io.read_gt_ids(paths["data_root"], video, row["frame"])
+                    gt = io.gt_masks(ids, row["gt_id"])[row["gt_id"]]
+                    score = boundary_f1(pred.binary_masks([det])[0], gt)
+                row[f"bf1_{mode}"] = score
+            del pred
+    for row in records:
+        row["boundary_f1"] = row["bf1_video"] - row["bf1_image"]
+    bootstrap = stats["bootstrap"]
+    intervals = paired_video_bootstrap(records, ["boundary_f1"], bootstrap["replicates"], bootstrap["seed"])
+    for group, paired in intervals.items():
+        subset = [r for r in records if group == "overall" or r["bin"] == group]
+        for mode in ("image", "video"):
+            total = sum(r[f"bf1_{mode}"] for r in subset)
+            stats[group][mode]["boundary_f1"] = total / len(subset) if subset else None
+        stats[group]["video_minus_image"]["boundary_f1"] = paired["boundary_f1"]
+    return stats
+
+
 def verify_training(root):
-    """Verify the paired runs and return their common training manifest path."""
+    """Verify the paired runs and return their common training paths."""
     paired = []
     for mode in ("image", "video"):
         folder = Path(root) / mode
@@ -197,7 +236,7 @@ def verify_training(root):
                        [r["order_sha256"] for r in orders]))
     if paired[0] != paired[1]:
         raise ValueError("Student settings, manifests, initialization or sample orders differ")
-    return Path(config["paths"]["pairs"])
+    return config["paths"]
 
 
 def main():
@@ -214,10 +253,9 @@ def main():
         expected = fixed_population(_manifest(a.data_root), "eval")
     report = compare(a.results, expected)
     if a.student_root:
-        manifest = verify_training(a.student_root)
+        paths = verify_training(a.student_root)
         if "bootstrap" in report:
-            diagnostics = manifest.with_name("train_target_diagnostics.json")
-            report["teacher_supervision"] = json.loads(diagnostics.read_text())
+            report["teacher_supervision"] = teacher_summary(paths)
     if a.benchmarks:
         report["efficiency"] = compare_benchmarks(a.benchmarks)
     text = json.dumps(report, indent=2, allow_nan=False)

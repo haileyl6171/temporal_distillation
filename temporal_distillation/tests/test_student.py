@@ -480,10 +480,18 @@ def test_fixed_student_workflow(prepared, fake_model_zoo, tmp_path, monkeypatch)
     report = json.loads((results / "summary.json").read_text())
     assert report["improvements"]["overall"]["valid_replicates"] == 10000
     diagnostics = json.loads(targets.with_name("train_target_diagnostics.json").read_text())
-    assert report["teacher_supervision"] == diagnostics
+    overall = report["teacher_supervision"]["overall"]
+    assert overall["image"]["mean_iou"] == diagnostics["overall"]["image"]["mean_iou"]
+    assert overall["video"]["boundary_f1"] == 0
+    delta = -100 * overall["image"]["boundary_f1"]
+    assert delta < 0
+    paired = overall["video_minus_image"]["boundary_f1"]
+    assert paired["delta_pp"] == pytest.approx(delta)
+    assert paired["ci95_pp"] == pytest.approx([delta, delta])
     markdown = (results / "summary.md").read_text()
     student, teacher_section = markdown.split("## Teacher supervision on the training set")
     assert "Student performance on the held-out test set" in student and "ΔBF1" in student
+    assert "ΔBF1 (95% CI)" in teacher_section
     assert "Δcoverage (95% CI)" in teacher_section
     assert "| overall | 0 | 1 | 0 | 0 |" in teacher_section
     for file in files:
