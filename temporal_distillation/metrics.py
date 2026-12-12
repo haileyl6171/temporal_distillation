@@ -29,12 +29,31 @@ def score_masks(pred, gt):
     return dict(iou=mask_iou(pred, gt), boundary_f1=boundary_f1(pred, gt))
 
 
-def summarize(rows):
+DEFAULT_METRICS = ("iou", "boundary_f1")
+FOREGROUND_METRICS = ("foreground_recall", "foreground_precision", "empty_mask",
+                      "area_ratio", "catastrophic_failure")
+
+
+def foreground_metrics(row):
+    """Compute per-target metrics, assigning zero precision to empty predictions."""
+    tp, fp, fn = (row[key] for key in ("tp", "fp", "fn"))
+    if any(type(count) is not int or count < 0 for count in (tp, fp, fn)) or tp + fn == 0:
+        raise ValueError("Invalid foreground pixel counts")
+    predicted = tp + fp
+    actual = tp + fn
+    return dict(foreground_recall=tp / actual,
+                foreground_precision=tp / predicted if predicted else 0.0,
+                empty_mask=float(predicted == 0),
+                area_ratio=predicted / actual,
+                catastrophic_failure=float(row["iou"] < 0.1))
+
+
+def summarize(rows, metrics=DEFAULT_METRICS):
     result = {}
     for name in ("overall", *BINS):
         group = rows if name == "overall" else [r for r in rows if r["bin"] == name]
         stats = {"count": len(group)}
-        for metric in ("iou", "boundary_f1"):
+        for metric in metrics:
             values = [row[metric] for row in group]
             stats[metric] = float(np.mean(values)) if values else None
             stats[f"{metric}_std"] = (
@@ -60,8 +79,7 @@ def bootstrap_ci(deltas_by_video, n_boot=10000, seed=42):
     return np.percentile(means, [2.5, 97.5]).tolist()
 
 
-def student_differences(image, video, bins, n_boot=10000, seed=0):
-    metrics = ("iou", "boundary_f1")
+def student_differences(image, video, bins, n_boot=10000, seed=0, metrics=DEFAULT_METRICS):
     rows = []
     for key, level in bins.items():
         differences = {metric: video[key][metric] - image[key][metric] for metric in metrics}

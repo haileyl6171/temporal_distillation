@@ -6,13 +6,14 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import stdev
 
-from .metrics import BINS, bootstrap_ci, summarize, student_differences
+from .metrics import (BINS, DEFAULT_METRICS, FOREGROUND_METRICS, bootstrap_ci,
+                      foreground_metrics, summarize, student_differences)
 
 MODELS = ("teacher_image", "teacher_video", "student_pretrained", "student_image", "student_video")
 
 
 def compare(paths, expected_population=None):
-    results, expected = {}, None
+    expected = None
     teacher_matching = {}
     scores = {}
     for path in paths:
@@ -24,7 +25,7 @@ def compare(paths, expected_population=None):
         keys = {(r["video"], r["frame"], r["gt_id"]): r["bin"] for r in rows}
         if (len(keys) != len(rows)
                 or any(r["model"] != name or r.get("matching_protocol") != protocol for r in rows)
-                or name not in MODELS or name in results):
+                or name not in MODELS or name in scores):
             raise ValueError(f"Invalid or duplicate results: {path}")
         if expected_population is not None and keys != expected_population:
             raise ValueError(f"Evaluation instances differ from fixed selection: {path}")
@@ -33,15 +34,28 @@ def compare(paths, expected_population=None):
         if expected is not None and keys != expected:
             raise ValueError(f"Evaluation instances or bins differ: {path}")
         expected = keys
-        results[name] = summarize(rows)
         scores[name] = {(r["video"], r["frame"], r["gt_id"]): r for r in rows}
         if name.startswith("teacher_") and protocol is not None:
             teacher_matching[name] = protocol
-    if set(results) == {"student_image", "student_video"}:
+    metrics = DEFAULT_METRICS
+    students_only = set(scores) == {"student_image", "student_video"}
+    if students_only:
+        rows = [row for model in scores.values() for row in model.values()]
+        fields = {"tp", "fp", "fn"}
+        if any(fields.intersection(row) for row in rows):
+            if not all(fields.issubset(row) for row in rows):
+                raise ValueError("Both students must supply tp, fp and fn for every target")
+            for row in rows:
+                row.update(foreground_metrics(row))
+            metrics += FOREGROUND_METRICS
+
+    results = {name: summarize(list(model.values()), metrics) for name, model in scores.items()}
+    if students_only:
         if any(level not in BINS for level in expected.values()):
             raise ValueError("Invalid student occlusion bins")
         return dict(accuracy=results, bootstrap=dict(seed=0, replicates=10000),
-                    improvements=student_differences(scores["student_image"], scores["student_video"], expected))
+                    improvements=student_differences(scores["student_image"], scores["student_video"],
+                                                     expected, metrics=metrics))
     required = set(MODELS) - {"student_pretrained"}
     if not required <= results.keys():
         raise ValueError(f"Missing models: {sorted(required - results.keys())}")
@@ -119,6 +133,24 @@ def markdown_report(report):
                     cells.append(fmt(report["accuracy"]["student_" + mode][group][metric]))
                 cells.append(fmt(stats[metric]["delta_pp"]) + " " + fmt_ci(stats[metric]["ci95_pp"]))
             lines.append("| " + " | ".join(cells) + " |")
+        if "foreground_recall" in report["improvements"]["overall"]:
+            lines += ["", "## Foreground recovery on held-out targets", "",
+                      "Each target has equal weight. Empty predictions score zero precision. "
+                      "Predicted area is a percentage of ground-truth area and can exceed 100%.", "",
+                      "| Group | Metric | Image (%) | Video (%) | Δ pp (95% CI) |",
+                      "|---|---|---:|---:|---:|"]
+            labels = {"empty_mask": "Empty-mask rate", "area_ratio": "Predicted/GT area",
+                      "catastrophic_failure": "IoU < 0.1 rate", "iou": "mIoU"}
+            for group, stats in report["improvements"].items():
+                for metric in (*FOREGROUND_METRICS, "iou"):
+                    label = labels.get(metric, metric.replace("_", " ").capitalize())
+                    cells = [group, label]
+                    for mode in ("image", "video"):
+                        value = report["accuracy"]["student_" + mode][group][metric]
+                        cells.append(fmt(None if value is None else 100 * value))
+                    delta = stats[metric]
+                    cells.append(fmt(delta["delta_pp"]) + " " + fmt_ci(delta["ci95_pp"]))
+                    lines.append("| " + " | ".join(cells) + " |")
         if teacher is not None:
             train = population(teacher["overall"]["video_minus_image"])
             bootstrap = teacher["bootstrap"]

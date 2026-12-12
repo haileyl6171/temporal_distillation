@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import torch
 from statistics import stdev
-from temporal_distillation.metrics import boundary_f1, bootstrap_ci, score_masks
+from temporal_distillation.metrics import boundary_f1, bootstrap_ci, foreground_metrics, score_masks
 from temporal_distillation.benchmark import measure, summarize_benchmark
 from temporal_distillation.compare import compare, markdown_report
 
@@ -106,3 +106,47 @@ def test_student_differences_common_draws():
     stats = student_differences(image, video, bins)
     assert stats["overall"]["iou"]["ci95_pp"] == [0, 100]
     assert 0 < stats["high"]["valid_replicates"] < 10000
+
+
+@pytest.mark.parametrize("tp,fp,fn,precision,recall,ratio", [
+    (2, 0, 0, 1, 1, 1),
+    (0, 0, 2, 0, 0, 0),
+    (1, 0, 1, 1, .5, .5),
+    (2, 2, 0, .5, 1, 2),
+    (0, 2, 2, 0, 0, 1),
+    (1, 0, 9, 1, .1, .1),
+])
+def test_foreground_metrics(tp, fp, fn, precision, recall, ratio):
+    stats = foreground_metrics(dict(tp=tp, fp=fp, fn=fn, iou=tp / (tp + fp + fn)))
+    assert stats == dict(foreground_precision=precision, foreground_recall=recall,
+                         area_ratio=ratio, empty_mask=float(tp + fp == 0),
+                         catastrophic_failure=float(tp == 0))
+
+
+@pytest.mark.parametrize("counts", [(0, 2, 0), (1, -1, 0), (1, None, 0)])
+def test_invalid_counts(counts):
+    with pytest.raises(ValueError, match="pixel counts"):
+        foreground_metrics(dict(zip(("tp", "fp", "fn"), counts)))
+
+
+def test_student_foreground_report(tmp_path):
+    paths = [tmp_path / mode for mode in ("image", "video")]
+    rows = [dict(model="student_" + path.name, video="v", frame="f", gt_id=1,
+                 bin="low", iou=i, boundary_f1=i) for i, path in enumerate(paths)]
+    for path, row in zip(paths, rows):
+        path.write_text(json.dumps(row))
+    original = compare(paths)
+    assert "Foreground recovery" not in markdown_report(original)
+    paths[0].write_text(json.dumps(dict(rows[0], tp=0, fp=0, fn=2)))
+    for partial in ({}, {"tp": 2, "fp": 0}):
+        paths[1].write_text(json.dumps(dict(rows[1], **partial)))
+        with pytest.raises(ValueError, match="tp, fp and fn"):
+            compare(paths)
+    paths[1].write_text(json.dumps(dict(rows[1], tp=2, fp=0, fn=0)))
+    report = compare(paths)
+    assert "Foreground recovery" in markdown_report(report)
+    for group in ("overall", "low"):
+        stats = report["improvements"][group]
+        assert stats["foreground_recall"] == dict(delta_pp=100, ci95_pp=[100, 100])
+        for metric in ("iou", "boundary_f1"):
+            assert stats[metric] == original["improvements"][group][metric]

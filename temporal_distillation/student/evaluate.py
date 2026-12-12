@@ -22,8 +22,13 @@ def evaluate(model, loader, device, amp, name):
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
             logits = model(batch)
         for logit, sample in zip(logits, batch):
+            pred = (logit > 0).cpu().numpy()
+            gt = np.asarray(sample["gt_mask"], dtype=bool)
             rows.append(dict(model=name, **{k: sample[k] for k in ("video", "frame", "gt_id", "bin")},
-                             **score_masks((logit > 0).cpu().numpy(), sample["gt_mask"])))
+                             **score_masks(pred, gt),
+                             tp=int(np.count_nonzero(pred & gt)),
+                             fp=int(np.count_nonzero(pred & ~gt)),
+                             fn=int(np.count_nonzero(~pred & gt))))
     return rows
 
 
