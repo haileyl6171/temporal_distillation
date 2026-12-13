@@ -1,0 +1,298 @@
+split,occlusion_level,object_category,target_frames,percent_within_split_level
+train,low,bag,5,0.7496
+train,low,barrel,0,0.0000
+train,low,baseball bat,0,0.0000
+train,low,bench,0,0.0000
+train,low,bollard,5,0.7496
+train,low,cactus,5,0.7496
+train,low,case,0,0.0000
+train,low,chain link fence,15,2.2489
+train,low,chair,0,0.0000
+train,low,clipboard,0,0.0000
+train,low,clothes box,5,0.7496
+train,low,container,6,0.8996
+train,low,door,64,9.5952
+train,low,front door,0,0.0000
+train,low,game controller,0,0.0000
+train,low,laptop,5,0.7496
+train,low,person,453,67.9160
+train,low,plant,0,0.0000
+train,low,potted plant,0,0.0000
+train,low,remote control,0,0.0000
+train,low,rifle,5,0.7496
+train,low,rolled cigarette,0,0.0000
+train,low,rope,0,0.0000
+train,low,sofa,0,0.0000
+train,low,stool,5,0.7496
+train,low,streetlight,6,0.8996
+train,low,table,20,2.9985
+train,low,traffic light,0,0.0000
+train,low,vehicle,45,6.7466
+train,low,walking stick,5,0.7496
+train,low,wall light,0,0.0000
+train,low,wooden fence,13,1.9490
+train,low,yoga mat,5,0.7496
+train,medium,bag,5,0.7508
+train,medium,barrel,0,0.0000
+train,medium,baseball bat,0,0.0000
+train,medium,bench,0,0.0000
+train,medium,bollard,15,2.2523
+train,medium,cactus,15,2.2523
+train,medium,case,0,0.0000
+train,medium,chain link fence,5,0.7508
+train,medium,chair,0,0.0000
+train,medium,clipboard,0,0.0000
+train,medium,clothes box,5,0.7508
+train,medium,container,14,2.1021
+train,medium,door,69,10.3604
+train,medium,front door,0,0.0000
+train,medium,game controller,0,0.0000
+train,medium,laptop,5,0.7508
+train,medium,person,370,55.5556
+train,medium,plant,0,0.0000
+train,medium,potted plant,0,0.0000
+train,medium,remote control,0,0.0000
+train,medium,rifle,5,0.7508
+train,medium,rolled cigarette,0,0.0000
+train,medium,rope,0,0.0000
+train,medium,sofa,0,0.0000
+train,medium,stool,5,0.7508
+train,medium,streetlight,38,5.7057
+train,medium,table,20,3.0030
+train,medium,traffic light,0,0.0000
+train,medium,vehicle,55,8.2583
+train,medium,walking stick,15,2.2523
+train,medium,wall light,0,0.0000
+train,medium,wooden fence,10,1.5015
+train,medium,yoga mat,15,2.2523
+train,high,bag,15,2.2489
+train,high,barrel,0,0.0000
+train,high,baseball bat,0,0.0000
+train,high,bench,0,0.0000
+train,high,bollard,5,0.7496
+train,high,cactus,5,0.7496
+train,high,case,0,0.0000
+train,high,chain link fence,5,0.7496
+train,high,chair,0,0.0000
+train,high,clipboard,0,0.0000
+train,high,clothes box,15,2.2489
+train,high,container,5,0.7496
+train,high,door,42,6.2969
+train,high,front door,0,0.0000
+train,high,game controller,0,0.0000
+train,high,laptop,15,2.2489
+train,high,person,452,67.7661
+train,high,plant,0,0.0000
+train,high,potted plant,0,0.0000
+train,high,remote control,0,0.0000
+train,high,rifle,15,2.2489
+train,high,rolled cigarette,0,0.0000
+train,high,rope,0,0.0000
+train,high,sofa,0,0.0000
+train,high,stool,15,2.2489
+train,high,streetlight,6,0.8996
+train,high,table,10,1.4993
+train,high,traffic light,0,0.0000
+train,high,vehicle,25,3.7481
+train,high,walking stick,5,0.7496
+train,high,wall light,0,0.0000
+train,high,wooden fence,27,4.0480
+train,high,yoga mat,5,0.7496
+val,low,bag,0,0.0000
+val,low,barrel,0,0.0000
+val,low,baseball bat,5,2.9940
+val,low,bench,5,2.9940
+val,low,bollard,0,0.0000
+val,low,cactus,0,0.0000
+val,low,case,5,2.9940
+val,low,chain link fence,0,0.0000
+val,low,chair,0,0.0000
+val,low,clipboard,5,2.9940
+val,low,clothes box,0,0.0000
+val,low,container,0,0.0000
+val,low,door,0,0.0000
+val,low,front door,5,2.9940
+val,low,game controller,0,0.0000
+val,low,laptop,0,0.0000
+val,low,person,101,60.4790
+val,low,plant,0,0.0000
+val,low,potted plant,5,2.9940
+val,low,remote control,0,0.0000
+val,low,rifle,0,0.0000
+val,low,rolled cigarette,0,0.0000
+val,low,rope,5,2.9940
+val,low,sofa,0,0.0000
+val,low,stool,0,0.0000
+val,low,streetlight,0,0.0000
+val,low,table,0,0.0000
+val,low,traffic light,0,0.0000
+val,low,vehicle,11,6.5868
+val,low,walking stick,0,0.0000
+val,low,wall light,20,11.9760
+val,low,wooden fence,0,0.0000
+val,low,yoga mat,0,0.0000
+val,medium,bag,0,0.0000
+val,medium,barrel,0,0.0000
+val,medium,baseball bat,15,9.0361
+val,medium,bench,5,3.0120
+val,medium,bollard,0,0.0000
+val,medium,cactus,0,0.0000
+val,medium,case,15,9.0361
+val,medium,chain link fence,0,0.0000
+val,medium,chair,0,0.0000
+val,medium,clipboard,7,4.2169
+val,medium,clothes box,0,0.0000
+val,medium,container,0,0.0000
+val,medium,door,0,0.0000
+val,medium,front door,15,9.0361
+val,medium,game controller,0,0.0000
+val,medium,laptop,0,0.0000
+val,medium,person,89,53.6145
+val,medium,plant,0,0.0000
+val,medium,potted plant,5,3.0120
+val,medium,remote control,0,0.0000
+val,medium,rifle,0,0.0000
+val,medium,rolled cigarette,0,0.0000
+val,medium,rope,5,3.0120
+val,medium,sofa,0,0.0000
+val,medium,stool,0,0.0000
+val,medium,streetlight,0,0.0000
+val,medium,table,0,0.0000
+val,medium,traffic light,0,0.0000
+val,medium,vehicle,5,3.0120
+val,medium,walking stick,0,0.0000
+val,medium,wall light,5,3.0120
+val,medium,wooden fence,0,0.0000
+val,medium,yoga mat,0,0.0000
+val,high,bag,0,0.0000
+val,high,barrel,0,0.0000
+val,high,baseball bat,5,2.9940
+val,high,bench,15,8.9820
+val,high,bollard,0,0.0000
+val,high,cactus,0,0.0000
+val,high,case,5,2.9940
+val,high,chain link fence,0,0.0000
+val,high,chair,0,0.0000
+val,high,clipboard,13,7.7844
+val,high,clothes box,0,0.0000
+val,high,container,0,0.0000
+val,high,door,0,0.0000
+val,high,front door,5,2.9940
+val,high,game controller,0,0.0000
+val,high,laptop,0,0.0000
+val,high,person,85,50.8982
+val,high,plant,0,0.0000
+val,high,potted plant,15,8.9820
+val,high,remote control,0,0.0000
+val,high,rifle,0,0.0000
+val,high,rolled cigarette,0,0.0000
+val,high,rope,15,8.9820
+val,high,sofa,0,0.0000
+val,high,stool,0,0.0000
+val,high,streetlight,0,0.0000
+val,high,table,0,0.0000
+val,high,traffic light,0,0.0000
+val,high,vehicle,9,5.3892
+val,high,walking stick,0,0.0000
+val,high,wall light,0,0.0000
+val,high,wooden fence,0,0.0000
+val,high,yoga mat,0,0.0000
+test,low,bag,0,0.0000
+test,low,barrel,24,8.2192
+test,low,baseball bat,0,0.0000
+test,low,bench,10,3.4247
+test,low,bollard,0,0.0000
+test,low,cactus,0,0.0000
+test,low,case,0,0.0000
+test,low,chain link fence,5,1.7123
+test,low,chair,5,1.7123
+test,low,clipboard,0,0.0000
+test,low,clothes box,0,0.0000
+test,low,container,0,0.0000
+test,low,door,10,3.4247
+test,low,front door,5,1.7123
+test,low,game controller,5,1.7123
+test,low,laptop,0,0.0000
+test,low,person,125,42.8082
+test,low,plant,5,1.7123
+test,low,potted plant,0,0.0000
+test,low,remote control,5,1.7123
+test,low,rifle,0,0.0000
+test,low,rolled cigarette,15,5.1370
+test,low,rope,0,0.0000
+test,low,sofa,15,5.1370
+test,low,stool,0,0.0000
+test,low,streetlight,0,0.0000
+test,low,table,0,0.0000
+test,low,traffic light,5,1.7123
+test,low,vehicle,58,19.8630
+test,low,walking stick,0,0.0000
+test,low,wall light,0,0.0000
+test,low,wooden fence,0,0.0000
+test,low,yoga mat,0,0.0000
+test,medium,bag,0,0.0000
+test,medium,barrel,0,0.0000
+test,medium,baseball bat,0,0.0000
+test,medium,bench,30,10.3093
+test,medium,bollard,0,0.0000
+test,medium,cactus,0,0.0000
+test,medium,case,0,0.0000
+test,medium,chain link fence,5,1.7182
+test,medium,chair,15,5.1546
+test,medium,clipboard,0,0.0000
+test,medium,clothes box,0,0.0000
+test,medium,container,0,0.0000
+test,medium,door,26,8.9347
+test,medium,front door,15,5.1546
+test,medium,game controller,15,5.1546
+test,medium,laptop,0,0.0000
+test,medium,person,90,30.9278
+test,medium,plant,15,5.1546
+test,medium,potted plant,0,0.0000
+test,medium,remote control,5,1.7182
+test,medium,rifle,0,0.0000
+test,medium,rolled cigarette,5,1.7182
+test,medium,rope,0,0.0000
+test,medium,sofa,5,1.7182
+test,medium,stool,0,0.0000
+test,medium,streetlight,0,0.0000
+test,medium,table,0,0.0000
+test,medium,traffic light,15,5.1546
+test,medium,vehicle,50,17.1821
+test,medium,walking stick,0,0.0000
+test,medium,wall light,0,0.0000
+test,medium,wooden fence,0,0.0000
+test,medium,yoga mat,0,0.0000
+test,high,bag,0,0.0000
+test,high,barrel,1,0.3425
+test,high,baseball bat,0,0.0000
+test,high,bench,10,3.4247
+test,high,bollard,0,0.0000
+test,high,cactus,0,0.0000
+test,high,case,0,0.0000
+test,high,chain link fence,15,5.1370
+test,high,chair,5,1.7123
+test,high,clipboard,0,0.0000
+test,high,clothes box,0,0.0000
+test,high,container,0,0.0000
+test,high,door,14,4.7945
+test,high,front door,5,1.7123
+test,high,game controller,5,1.7123
+test,high,laptop,0,0.0000
+test,high,person,160,54.7945
+test,high,plant,5,1.7123
+test,high,potted plant,0,0.0000
+test,high,remote control,15,5.1370
+test,high,rifle,0,0.0000
+test,high,rolled cigarette,5,1.7123
+test,high,rope,0,0.0000
+test,high,sofa,5,1.7123
+test,high,stool,0,0.0000
+test,high,streetlight,0,0.0000
+test,high,table,0,0.0000
+test,high,traffic light,5,1.7123
+test,high,vehicle,42,14.3836
+test,high,walking stick,0,0.0000
+test,high,wall light,0,0.0000
+test,high,wooden fence,0,0.0000
+test,high,yoga mat,0,0.0000
