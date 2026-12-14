@@ -2,6 +2,18 @@
 
 For the fixed selection used in the experiment, follow the [reproduction instructions](reproduction.md#1-prepare-the-fixed-selection). Run all commands from the repository root.
 
+## Video splits
+
+| Split | Videos | Selected frames | Low [0%, 20%) | Medium [20%, 40%) | High [40%, 60%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Train | 80 | 2,000 | 667 | 666 | 667 |
+| Validation | 20 | 500 | 167 | 166 | 167 |
+| Eval | 35 | 875 | 292 | 291 | 292 |
+
+The [manifest](../temporal_distillation/manifests/sailvos.json), [target IDs](../temporal_distillation/manifests/sailvos_target_instances.json) and [prompts](../temporal_distillation/manifests/prompts_sailvos.json) specify the exact selection.
+
+## Storage layout
+
 The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg` for every video frame, `Annotations/<video_id>/<frame_id>.png` for the selected frames (16-bit object IDs, background 0), `Annotations/<video_id>/unselected.zip` containing the remaining visible PNG masks, and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). Packing preserves all annotations while reducing inode usage. It also contains `object_labels.json`, `prompts.json`, and `target_instances.json`. The standard dataset reader supports the packed layout; use `frame.read_mask()` to load any frame's visible mask, whether loose or packed:
 
 ```python

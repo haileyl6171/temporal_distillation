@@ -1,65 +1,69 @@
-# Temporal Knowledge Distillation for Efficient Single-Frame Video Segmentation
+<h1 align="center">Temporal Knowledge Distillation for Efficient Single-Frame Video Segmentation</h1>
 
-**Can a student learn from video while seeing only one frame at inference?** On SAIL-VOS, the video-trained student gained **2.55 percentage points in mean IoU**, **3.77 in boundary F1** and **4.09 in foreground recall** over image supervision.
+<p align="center">
+  Jia Yuan (Amy) Hu &nbsp; · &nbsp; Katherine Liang &nbsp; · &nbsp; Hailey Lin<br>
+  Massachusetts Institute of Technology
+</p>
 
-## Results
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#results">Results</a> ·
+  <a href="docs/reproduction.md">Reproduction guide</a>
+</p>
 
-On 875 test frames from 35 held-out videos, the video-trained student achieved higher mean IoU in each occlusion band. The overall 95% confidence interval excludes zero, but each band’s interval includes zero.
+When a person walks behind a parked car, a video model can look back at earlier frames to help identify the parts of the person still in view. Can a model learn from those earlier frames during training and then segment the person from a single image?
 
-| Occlusion | Image-trained mIoU | Video-trained mIoU | Difference (pp) | 95% CI (pp) |
-| --- | ---: | ---: | ---: | ---: |
-| Low | 48.47% | 51.18% | +2.70 | [−0.67, 6.41] |
-| Medium | 32.08% | 34.50% | +2.42 | [−1.62, 6.36] |
-| High | 37.78% | 40.29% | +2.52 | [−1.50, 7.14] |
-| **Overall** | **39.45%** | **42.00%** | **+2.55** | **[0.35, 4.84]** |
+We used SAM 3 to label the same SAIL-VOS frames twice, first as independent images and then as part of a video. We trained one EfficientViT-SAM-L0 student on each set of masks. At test time, both students saw only the current frame and a bounding box.
 
-SAM 3’s video advantage grew with occlusion on the training set. The student’s estimated gain stayed close to 2.5 points across all three test bands.
+The student trained on video masks reached **42.00% mean IoU**, up from 39.45% with image masks. We expected the largest gains when more of the target was hidden. That pattern appeared in the teacher’s predictions, but the student gained about 2.5 points at every occlusion level.
 
-![Video minus image mIoU in percentage points. Teacher gains rise from 2.28 to 8.71 as occlusion increases. Student gains range from 2.42 to 2.70.](docs/occlusion-gains.png)
-
-[Full student and teacher results](docs/results.md) include boundary F1, foreground recovery, failure rates and confidence intervals.
-
-## Method
-
-We run SAM 3 in two modes on SAIL-VOS and train one EfficientViT-SAM-L0 student on each set of temperature-calibrated soft masks. At inference, both students see just **one RGB frame and a box** derived from the target’s visible ground-truth mask.
-
-| Student | How SAM 3 generates training masks |
-| --- | --- |
-| Image-trained | Segments each selected frame independently. |
-| Video-trained | Tracks through the full clip with memory and saves masks for the same frames. |
-
-Both runs share the same teacher prompts, training frames, boxes, sample order, initialization and optimization budget. We freeze the image and prompt encoders and train only the mask decoder with pixelwise binary cross-entropy. When a teacher misses the target, its student receives an all-zero mask for that frame.
-
-## SAIL-VOS dataset
-
-SAIL-VOS provides a visible mask and an amodal mask that includes hidden regions. We use both to measure occlusion as `1 − visible area / amodal area`. **Students predict the visible mask.**
-
-Each video contributes 25 frames of one fixed target. The splits share no videos. We exclude frames with an invisible target, an unusable amodal mask or at least 60% occlusion from selection. The video teacher still sees the full sequence.
-
-| Split | Videos | Selected frames | Low [0%, 20%) | Medium [20%, 40%) | High [40%, 60%) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Train | 80 | 2,000 | 667 | 666 | 667 |
-| Validation | 20 | 500 | 167 | 166 | 167 |
-| Eval | 35 | 875 | 292 | 291 | 292 |
-
-The [manifest](temporal_distillation/manifests/sailvos.json), [target IDs](temporal_distillation/manifests/sailvos_target_instances.json) and [prompts](temporal_distillation/manifests/prompts_sailvos.json) specify the exact selection.
+![Training diagram. The student encodes a single frame and box with frozen encoders. Only its mask decoder learns from the image or video masks supplied by SAM 3.](docs/student-distillation.png)
 
 ## Quick start
 
-For the full experiment, follow the [one-time GPU setup](docs/reproduction.md#one-time-setup). You’ll need a Linux machine with CUDA and access to SAM 3 weights or [existing teacher predictions](docs/reproduction.md#run-locally). Preparing the dataset from scratch streams about 181 GB of image archives.
+Follow the [GPU setup guide](docs/reproduction.md#one-time-setup) for Linux, CUDA and the model weights. To reproduce the reported runs, enable [temperature calibration](docs/reproduction.md#paper-calibration). It is off by default.
 
-The reported runs used [per-teacher calibration](docs/reproduction.md#paper-calibration), which is off by default. After setup, choose one command from the repository root.
+Run the experiment on one GPU from the repository root.
 
-| Command | What it does |
-| --- | --- |
-| `bash run_experiment.sh` | Run the full experiment locally on one GPU. |
-| `bash run_experiment.sh --slurm` | Submit the experiment to Engaging. |
-| `bash run_experiment.sh --smoke` | Run [CPU checks](docs/reproduction.md#cpu-smoke-test) with synthetic data. |
-| `bash run_experiment.sh --dry-run` | Preview paths and stages with PyYAML installed. |
+```bash
+bash run_experiment.sh
+```
 
-## Further reading
+The first run streams about 181 GB of image archives unless the dataset is already prepared. Use `--dry-run` to check paths before downloading. If you already have [soft masks from both teachers](docs/reproduction.md#run-locally), add `--reuse-teachers` to skip SAM 3 inference.
 
-- [Setup, launcher options and manual commands](docs/reproduction.md)
-- [Evaluation metrics and confidence intervals](docs/reproduction.md#final-evaluation)
-- [SAIL-VOS storage and label review](docs/sailvos.md)
+```bash
+bash run_experiment.sh --smoke   # CPU check with synthetic data
+bash run_experiment.sh --slurm   # Submit to MIT Engaging
+```
+
+The [CPU check](docs/reproduction.md#cpu-smoke-test) runs without model weights or SAIL-VOS. A full run writes tables and plots to `eval_outputs/sailvos_soft/`.
+
+## Results
+
+We evaluated both students on the same 875 frames from 35 held-out videos. The columns below identify the SAM 3 mode used to train each student.
+
+| Test metric | Image masks | Video masks | Gain (pp) | 95% CI (pp) |
+|:------------|------------:|------------:|----------:|------------:|
+| Mean IoU | 39.45% | 42.00% | +2.55 | [0.35, 4.84] |
+| Boundary F1 | 46.55% | 50.31% | +3.77 | [1.32, 6.27] |
+| Foreground recall | 47.92% | 52.01% | +4.09 | [0.63, 7.81] |
+
+Gains are in percentage points, calculated before rounding the scores. We estimated confidence intervals by resampling whole videos, keeping the two students’ predictions paired.
+
+![Mean IoU gains from low to high occlusion. SAM 3 gains rose from 2.28 to 6.96 to 8.71 points on the training set. Student gains were 2.70, 2.42 and 2.52 points on the test set.](docs/occlusion-gains.png)
+
+The overall mIoU gain was positive, but the confidence interval for each occlusion band included zero. The [full results](docs/results.md) break down the estimates by occlusion and examine when each model failed to produce a mask.
+
+## Method and dataset
+
+We selected one target per SAIL-VOS video and sampled 25 frames in which it was visible. We used 80 videos for training, 20 for validation and 35 for testing. SAIL-VOS provides the visible mask and the full object outline, including hidden regions. We grouped frames by the fraction of the object hidden, with cutoffs at 20% and 40%. We excluded frames with 60% or more occlusion from the selected set. Students predict only the visible pixels.
+
+Both teacher runs used the same text prompt. In video mode, SAM 3 tracked the target from the first frame through the full clip. When several predictions matched the prompt, we kept the mask with the highest overlap with the visible ground truth. A miss contributed an all-zero mask.
+
+Both students received identical boxes derived from the visible ground truth. We froze the pretrained image and prompt encoders and trained the mask decoders for 50 epochs with pixelwise binary cross-entropy. We used the same initialization and sample order in both runs and selected each checkpoint by validation mIoU.
+
+## Documentation
+
+- [SAIL-VOS splits, annotations and data reader](docs/sailvos.md)
+- [Training, evaluation and plotting](docs/reproduction.md)
 - [Earlier MOSE experiments and benchmarks](docs/mose.md)
