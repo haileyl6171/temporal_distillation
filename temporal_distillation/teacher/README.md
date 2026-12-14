@@ -18,7 +18,7 @@ Student prompts are GT boxes (derived from GT masks), identical in both arms; on
 | `run_array.sbatch` | SLURM array job (edit paths first) |
 | `run_eval.sbatch` | SLURM CPU job that scores held-out predictions from both modes |
 
-See the [final evaluation workflow](../../README.md#final-evaluation) for held-out
+See the [final evaluation workflow](../../docs/reproduction.md#final-evaluation) for held-out
 accuracy and full-clip benchmark commands.
 
 ## Tests (CPU, no SAM 3 needed)

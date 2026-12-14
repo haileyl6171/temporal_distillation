@@ -1,6 +1,6 @@
 # SAIL-VOS storage and maintenance
 
-For the fixed selection used in the experiment, follow the [reproduction instructions](../README.md#reproduce-the-experiment). Run all commands from the repository root.
+For the fixed selection used in the experiment, follow the [reproduction instructions](reproduction.md#1-prepare-the-fixed-selection). Run all commands from the repository root.
 
 The prepared folder contains `manifest.json`, `JPEGImages/<video_id>/<frame_id>.jpg` for every video frame, `Annotations/<video_id>/<frame_id>.png` for the selected frames (16-bit object IDs, background 0), `Annotations/<video_id>/unselected.zip` containing the remaining visible PNG masks, and `Amodal/<video_id>.npz` (bit-packed per-object amodal masks). Packing preserves all annotations while reducing inode usage. It also contains `object_labels.json`, `prompts.json`, and `target_instances.json`. The standard dataset reader supports the packed layout; use `frame.read_mask()` to load any frame's visible mask, whether loose or packed:
 
@@ -53,7 +53,7 @@ For manual labeling, open the generated `temporal_distillation/data/sailvos_labe
 
 Apply the exported mapping using the same `sailvos_labels` command above with `--manual-labels /path/to/sailvos_manual_labels.json`. This regenerates the label, target and prompt metadata without modifying images, masks or selections.
 
-To rebuild the exact current fixed-track selection, use the [handoff job](../README.md#reproduce-the-experiment). The older exploratory frame-maximum builder can still score source annotations and generate a starting pool; place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:
+To rebuild the exact current fixed-track selection, use the [handoff job](reproduction.md#1-prepare-the-fixed-selection). The older exploratory frame-maximum builder can still score source annotations and generate a starting pool; place `sailvos_train_annotations.zip` and `sailvos_val_annotations.zip` in `SAILVOS_RAW`. From the repository root, using a `.venv` with NumPy, Pillow and SciPy:
 
 ```bash
 mkdir -p temporal_distillation/logs

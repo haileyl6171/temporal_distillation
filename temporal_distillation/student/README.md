@@ -165,7 +165,7 @@ configuration. A new experiment must use a new output root; existing runs are no
 silently overwritten. Keep model/data files unchanged when resuming. CUDA kernels
 may still be nondeterministic across hardware/software versions.
 
-See the [final evaluation workflow](../../README.md#final-evaluation) for held-out
+See the [final evaluation workflow](../../docs/reproduction.md#final-evaluation) for held-out
 accuracy and full-clip benchmarks. With the EfficientViT checkout on `PYTHONPATH`,
 you can also load the complete fine-tuned model directly from a training checkpoint.
 
