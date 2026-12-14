@@ -16,7 +16,7 @@ scipy
 tqdm
 huggingface-hub
 omegaconf
-matplotlib
+matplotlib>=3.7
 pycocotools
 ipdb
 # Imported eagerly by EfficientViT's export utilities, even during training.

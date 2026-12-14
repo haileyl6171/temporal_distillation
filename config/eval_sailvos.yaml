@@ -1,5 +1,5 @@
 student_only: true
-data_root: /home/jyhu/orcd/scratch/data/sailvos
-student_root: /home/jyhu/orcd/scratch/student_sailvos/soft
+data_root: temporal_distillation/data/sailvos
+student_root: student_outputs/sailvos_soft
 eval_out_dir: eval_outputs/sailvos_soft
 batch_size: 8

@@ -13,6 +13,36 @@ Both runs use the same per-video teacher prompt, training examples, box prompts,
 
 The main comparison is **video-trained minus image-trained student performance** on unseen videos, overall and by occlusion level. A positive IoU or boundary F1 difference favors video supervision. Teacher scores on the training set help explain what changed in the supervision. Only the held-out student comparison tests whether that difference transfers to single-frame predictions.
 
+## Quick start
+
+After the [one-time setup](#one-time-setup), submit the full SAIL-VOS experiment from the repository root on Engaging with
+
+```bash
+bash run_experiment.sh
+```
+
+The launcher queues data preparation if needed, SAM 3 inference, target matching, both student runs, held-out evaluation, summary tables and four plots. It returns after submitting the jobs. Check progress with `squeue -u "$USER"`. When the summary job finishes, open `eval_outputs/sailvos_soft/summary.md` and `eval_outputs/sailvos_soft/plots/`.
+
+| Command | Purpose |
+| --- | --- |
+| `bash run_experiment.sh --dry-run` | Preview paths and stages without submitting jobs or downloading data. Requires PyYAML. |
+| `bash run_experiment.sh --smoke` | Exercise the pipeline on CPU with synthetic data and test doubles. |
+| `bash run_experiment.sh --reuse-teachers` | Skip SAM 3 generation using prepared data and existing raw soft masks for both modes. |
+| `bash run_experiment.sh --sam3-checkpoint /path/to/sam3.pt` | Run with an alternate SAM 3 checkpoint path. |
+
+### CPU smoke test
+
+For a CPU-only check, use Python 3.10 or 3.11 in a separate environment. No cluster, model weights, submodule or SAIL-VOS download is required.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -m pip install -r temporal_distillation/requirements.txt PyYAML 'matplotlib>=3.7'
+bash run_experiment.sh --smoke
+```
+
+The tests exercise simulated job submission, teacher generation, training and evaluation of both students, and reporting on temporary fixtures. Their scores have no research significance. If you already have the student environment, just run the last command.
+
 ## SAIL-VOS dataset
 
 SAIL-VOS provides both visible masks and amodal masks, which cover the full object including hidden regions. This lets us measure how much of the target is hidden in each frame. **Students predict the visible mask.** The amodal mask supplies the denominator for the occlusion score.
@@ -33,21 +63,34 @@ The [manifest](temporal_distillation/manifests/sailvos.json), [target IDs](tempo
 
 Run commands from the repository root. The job scripts target Engaging SLURM. Follow the [student environment setup](temporal_distillation/student/README.md#1-environment-separate-from-sam-3) for `.venv`, EfficientViT and its checkpoint. Use the separate [SAM 3 environment](temporal_distillation/teacher/README.md#cluster-setup-unverified-adjust-modulescuda-for-engaging) for teacher inference.
 
-### 1. Prepare the fixed selection
+### One-time setup
+
+1. Initialize the EfficientViT submodule, install the CUDA student environment in `.venv` and place its weights at `checkpoints/efficientvit_sam_l0.pt` using the student setup above.
+2. For teacher generation, install SAM 3 in the `sam3` Conda environment, obtain the authorized checkpoint at `checkpoints/sam3.pt`, and enable video logits once in the editable SAM 3 checkout with `python temporal_distillation/teacher/patch_sam3_logits.py --sam3-dir ~/sam3/sam3`. The teacher job sets `SAM3_RETURN_LOGITS=1`.
+3. Choose shared storage accessible to compute nodes. The [training](config/student_sailvos.yaml) and [evaluation](config/eval_sailvos.yaml) configs use repository-relative paths. Keep both `data_root` values identical and match `student_root` to `paths.output_root`. Choose fresh student and evaluation directories for each run and keep `paths.pairs` inside the student output directory.
+4. Run `bash run_experiment.sh --dry-run` to review the paths, then `bash run_experiment.sh`. Leave the configs unchanged while jobs are queued. The default data job streams about 181 GB of image archives. An existing prepared manifest skips the download. Teacher generation resumes from existing per-video predictions, so use a fresh `teacher_root` if the selection, prompts or weights changed.
+
+The scripts use Engaging partitions, the `miniforge` module and L40S GPUs for the students. On other SLURM clusters, adapt the resource directives and environment setup. Job logs are under `logs/`, `temporal_distillation/logs/` and `slurm-<jobid>.out`. The evaluation launcher logs the IDs of the student evaluation and summary jobs. A failed dependency stops downstream work.
+
+### Manual workflow
+
+Use the following steps to run individual stages instead of the launcher.
+
+#### 1. Prepare the fixed selection
 
 Use an existing prepared SAIL-VOS directory or submit the handoff job below. Set the paths to your storage. Skip the job if the data is already prepared.
 
 ```bash
 DATA="$PWD/temporal_distillation/data/sailvos"
-TEACHER=/path/to/teacher_sailvos
-SAM3=/path/to/sam3.pt
+TEACHER="$PWD/teacher_data/sailvos"
+SAM3="$PWD/checkpoints/sam3.pt"
 mkdir -p temporal_distillation/logs logs
 SAILVOS_OUT="$DATA" sbatch temporal_distillation/run_sailvos_handoff.sbatch
 ```
 
 The job reproduces the committed selection, downloads annotations, streams the image archives and verifies the prepared data. Wait for it to succeed before generating predictions. See [storage and maintenance](docs/sailvos.md) for the Python reader, packed masks and label review.
 
-### 2. Generate training masks
+#### 2. Generate training masks
 
 If you already have raw soft predictions for this selection, skip to step 3. Earlier selections that scored the most occluded object in each frame used different targets and frames.
 
@@ -63,9 +106,9 @@ python temporal_distillation/teacher/generate.py --data-root "$DATA" \
 
 Keep both `image/<video>.npz` and `video/<video>.npz` through evaluation. Check the generation logs for missing soft masks or binary fallbacks. Preparation expects genuine probabilities or logits. The files record detections, so a frame with no detections cannot independently confirm that inference ran.
 
-### 3. Train both students and queue evaluation
+#### 3. Train both students and queue evaluation
 
-Edit [student_sailvos.yaml](config/student_sailvos.yaml) and [eval_sailvos.yaml](config/eval_sailvos.yaml) to replace the cluster-specific paths. Set both `data_root` values to `$DATA`, the training `teacher_root` to `$TEACHER`, and the evaluation `student_root` to the training `output_root`. Use fresh output directories and set `paths.pairs` to the new training run’s `train_targets.jsonl`.
+Edit [student_sailvos.yaml](config/student_sailvos.yaml) and [eval_sailvos.yaml](config/eval_sailvos.yaml) if you changed the default paths. Set both `data_root` values to `$DATA`, the training `teacher_root` to `$TEACHER`, and the evaluation `student_root` to the training `output_root`. Use fresh output directories and set `paths.pairs` to the new training run’s `train_targets.jsonl`.
 
 Preparation selects the prediction with the highest positive IoU against the visible target for each teacher mode. A miss contributes an all-zero mask to the loss. Both students therefore train on all 2,000 target frames, including frames where both teachers miss. Preparation also writes `train_target_diagnostics.json` beside the shared training records.
 
