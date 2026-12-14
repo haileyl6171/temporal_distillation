@@ -15,20 +15,23 @@ The main comparison is **video-trained minus image-trained student performance**
 
 ## Quick start
 
-After the [one-time setup](#one-time-setup), submit the full SAIL-VOS experiment from the repository root on Engaging with
+After the [one-time setup](#one-time-setup), run the full SAIL-VOS experiment from the repository root on a Linux machine with a CUDA GPU.
 
 ```bash
 bash run_experiment.sh
 ```
 
-The launcher queues data preparation if needed, SAM 3 inference, target matching, both student runs, held-out evaluation, summary tables and four plots. It returns after submitting the jobs. Check progress with `squeue -u "$USER"`. When the summary job finishes, open `eval_outputs/sailvos_soft/summary.md` and `eval_outputs/sailvos_soft/plots/`.
+The default command runs in the foreground. It checks CUDA, prepares missing data, generates SAM 3 masks, matches targets and trains the two students sequentially. It then evaluates both checkpoints and writes the tables and four plots to `eval_outputs/sailvos_soft/`. Start with `summary.md` and `plots/`.
+
+On **Engaging**, use `bash run_experiment.sh --slurm` from the login node. This submits jobs and returns immediately. Monitor them with `squeue -u "$USER"`. Both modes use the same selection, model settings and evaluation metrics.
 
 | Command | Purpose |
 | --- | --- |
-| `bash run_experiment.sh --dry-run` | Preview paths and stages without submitting jobs or downloading data. Requires PyYAML. |
+| `bash run_experiment.sh --dry-run` | Preview paths and stages without starting work. Add `--slurm` to preview cluster mode. Requires PyYAML. |
 | `bash run_experiment.sh --smoke` | Exercise the pipeline on CPU with synthetic data and test doubles. |
 | `bash run_experiment.sh --reuse-teachers` | Skip SAM 3 generation using prepared data and existing raw soft masks for both modes. |
 | `bash run_experiment.sh --sam3-checkpoint /path/to/sam3.pt` | Run with an alternate SAM 3 checkpoint path. |
+| `bash run_experiment.sh --sam3-python /path/to/env/bin/python` | Use a separate local SAM 3 Python interpreter without Conda. |
 
 ### CPU smoke test
 
@@ -61,20 +64,42 @@ The [manifest](temporal_distillation/manifests/sailvos.json), [target IDs](tempo
 
 ## Reproduce the experiment
 
-Run commands from the repository root. The job scripts target Engaging SLURM. Follow the [student environment setup](temporal_distillation/student/README.md#1-environment-separate-from-sam-3) for `.venv`, EfficientViT and its checkpoint. Use the separate [SAM 3 environment](temporal_distillation/teacher/README.md#cluster-setup-unverified-adjust-modulescuda-for-engaging) for teacher inference.
-
 ### One-time setup
 
-1. Initialize the EfficientViT submodule, install the CUDA student environment in `.venv` and place its weights at `checkpoints/efficientvit_sam_l0.pt` using the student setup above.
-2. For teacher generation, install SAM 3 in the `sam3` Conda environment, obtain the authorized checkpoint at `checkpoints/sam3.pt`, and enable video logits once in the editable SAM 3 checkout with `python temporal_distillation/teacher/patch_sam3_logits.py --sam3-dir ~/sam3/sam3`. The teacher job sets `SAM3_RETURN_LOGITS=1`.
-3. Choose shared storage accessible to compute nodes. The [training](config/student_sailvos.yaml) and [evaluation](config/eval_sailvos.yaml) configs use repository-relative paths. Keep both `data_root` values identical and match `student_root` to `paths.output_root`. Choose fresh student and evaluation directories for each run and keep `paths.pairs` inside the student output directory.
-4. Run `bash run_experiment.sh --dry-run` to review the paths, then `bash run_experiment.sh`. Leave the configs unchanged while jobs are queued. The default data job streams about 181 GB of image archives. An existing prepared manifest skips the download. Teacher generation resumes from existing per-video predictions, so use a fresh `teacher_root` if the selection, prompts or weights changed.
+Run commands from the repository root. Local runs require Bash and a CUDA-capable PyTorch installation. Install `curl` if you need to download the dataset. To select a particular GPU, set `CUDA_VISIBLE_DEVICES` before launching.
 
-The scripts use Engaging partitions, the `miniforge` module and L40S GPUs for the students. On other SLURM clusters, adapt the resource directives and environment setup. Job logs are under `logs/`, `temporal_distillation/logs/` and `slurm-<jobid>.out`. The evaluation launcher logs the IDs of the student evaluation and summary jobs. A failed dependency stops downstream work.
+1. Follow the [student environment setup](temporal_distillation/student/README.md#1-environment-separate-from-sam-3) to create `.venv`, initialize the EfficientViT submodule and download `checkpoints/efficientvit_sam_l0.pt`.
+2. For teacher generation, set up a separate SAM 3 environment using the example below. Skip this step if you have the prepared dataset and matching raw predictions and will use `--reuse-teachers`.
+3. Review the [training](config/student_sailvos.yaml) and [evaluation](config/eval_sailvos.yaml) configs. Paths are relative to the repository root. Keep both `data_root` values identical and match `student_root` to `paths.output_root`. Use fresh student and evaluation directories for each run and keep `paths.pairs` inside the student output directory.
+4. Run `bash run_experiment.sh --dry-run` to review the paths. The data preparation scripts stream about 181 GB of image archives unless a prepared manifest exists. Teacher generation resumes from existing per-video predictions, so use a fresh `teacher_root` if the selection, prompts or weights changed.
+
+#### SAM 3 environment
+
+The local launcher uses `conda run -n sam3` by default. You can also install these dependencies in a separate Python 3.12 environment and pass its interpreter with `--sam3-python`. The example uses PyTorch 2.7.1 with CUDA 12.6. Adjust the CUDA build for your driver. Downloading the checkpoint requires an account with access to SAM 3.
+
+```bash
+conda create -n sam3 python=3.12 -y
+conda activate sam3
+python -m pip install torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu126
+git clone https://github.com/facebookresearch/sam3.git ~/sam3
+git -C ~/sam3 checkout e5c4f02
+python -m pip install -e ~/sam3 -r temporal_distillation/requirements.txt \
+  'setuptools<81' pycocotools einops decord psutil hydra-core pandas matplotlib
+python temporal_distillation/teacher/patch_sam3_logits.py --sam3-dir ~/sam3/sam3
+hf auth login
+hf download facebook/sam3 sam3.pt --local-dir checkpoints
+conda deactivate
+```
+
+Both launch modes set `SAM3_RETURN_LOGITS=1` for teacher inference.
+
+#### Engaging SLURM
+
+Use shared storage accessible to all compute nodes and leave the configs unchanged until the jobs finish. The scripts use Engaging partitions, the `miniforge` module and L40S GPUs for the students. On other SLURM clusters, adapt the resource directives and environment setup. Job logs are under `logs/`, `temporal_distillation/logs/` and `slurm-<jobid>.out`. The evaluation launcher logs the IDs of the student evaluation and summary jobs. A failed dependency stops downstream work.
 
 ### Manual workflow
 
-Use the following steps to run individual stages instead of the launcher.
+The following examples run individual stages on Engaging. For a local GPU, use the [quick start](#quick-start).
 
 #### 1. Prepare the fixed selection
 

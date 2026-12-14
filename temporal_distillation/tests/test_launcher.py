@@ -1,4 +1,4 @@
-"""Check job dependencies and the two training modes without contacting SLURM."""
+"""Check local execution and job dependencies without a GPU or scheduler."""
 from pathlib import Path
 import shutil
 import sys
@@ -20,6 +20,7 @@ def jobs(tmp_path, monkeypatch):
         file = Path(path)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.touch()
+    Path(".venv/bin/python").chmod(0o755)
     submitted = []
 
     def fake_sbatch(command, env, text):
@@ -27,13 +28,15 @@ def jobs(tmp_path, monkeypatch):
         submitted.append((command, env))
         return f"{len(submitted)};cluster\n"
 
-    monkeypatch.setattr(launch.shutil, "which", lambda name: "/bin/sbatch")
+    monkeypatch.setattr(launch.shutil, "which", lambda name: None)
     monkeypatch.setattr(launch.subprocess, "check_output", fake_sbatch)
     monkeypatch.setattr(sys, "argv", ["launch"])
     return submitted
 
 
 def test_submission(jobs, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["launch", "--slurm"])
+    monkeypatch.setattr(launch.shutil, "which", lambda name: "/bin/sbatch")
     monkeypatch.setenv("CKPT", "unrelated.pt")
     monkeypatch.setenv("EPOCHS", "1")
     launch.main()
@@ -50,10 +53,57 @@ def test_submission(jobs, monkeypatch):
     assert jobs[-1][0][-1] == str(launch.EVAL)
 
 
-def test_dry_run_and_existing_outputs(jobs, monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["launch", "--dry-run"])
+@pytest.fixture
+def local(monkeypatch):
+    calls = []
+
+    def record(command, env, check):
+        assert check
+        calls.append((command, env))
+
+    monkeypatch.setattr(launch.subprocess, "run", record)
+    return calls
+
+
+def test_local(jobs, local):
     launch.main()
     assert not jobs
+    student, teacher, data, inference, prep, image, video, eval_i, eval_v, summary, plots = local
+    assert "torch.cuda.init()" in student[0][-1]
+    assert teacher[0][:6] == ["conda", "run", "--no-capture-output", "-n", "sam3", "python"]
+    assert data[0] == ["bash", "temporal_distillation/run_sailvos_handoff.sbatch"]
+    assert data[1]["REPO"] == str(Path.cwd())
+    assert inference[1]["SAM3_RETURN_LOGITS"] == "1"
+    assert "--splits" in inference[0] and "train" in inference[0]
+    assert "temporal_distillation.student.prepare" in prep[0]
+    for mode, training, evaluation in (("image", image, eval_i), ("video", video, eval_v)):
+        assert training[0][-4:] == ["--teacher-mode", mode, "--device", "cuda"]
+        assert f"student_outputs/sailvos_soft/{mode}/best.pt" in evaluation[0]
+        assert f"eval_outputs/sailvos_soft/student_{mode}_eval.jsonl" in summary[0]
+    assert summary[0][-1] == plots[0][-1] == "eval_outputs/sailvos_soft/summary.json"
+
+
+def test_local_failure_stops_pipeline(jobs, monkeypatch):
+    calls = []
+
+    def fail(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 2:
+            raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(sys, "argv", ["launch", "--sam3-python", "/other env/bin/python"])
+    monkeypatch.setattr(launch.subprocess, "run", fail)
+    with pytest.raises(SystemExit, match="SAM 3 CUDA check failed"):
+        launch.main()
+    assert calls[1][0] == "/other env/bin/python"
+    assert len(calls) == 2 and not jobs
+
+
+def test_dry_run_and_existing_outputs(jobs, local, monkeypatch):
+    for flags in ([], ["--slurm"]):
+        monkeypatch.setattr(sys, "argv", ["launch", "--dry-run", *flags])
+        launch.main()
+    assert not jobs and not local
     monkeypatch.setattr(sys, "argv", ["launch"])
     old = Path("student_outputs/sailvos_soft/image/best.pt")
     old.parent.mkdir(parents=True)
@@ -63,7 +113,7 @@ def test_dry_run_and_existing_outputs(jobs, monkeypatch):
     assert not jobs
 
 
-def test_reuse(jobs, monkeypatch):
+def test_reuse(jobs, local, monkeypatch):
     data = Path("temporal_distillation/data/sailvos")
     for directory in ("JPEGImages", "Annotations"):
         (data / directory).mkdir(parents=True)
@@ -77,6 +127,11 @@ def test_reuse(jobs, monkeypatch):
         folder.mkdir(parents=True)
         (folder / "clip.npz").touch()
     monkeypatch.setattr(sys, "argv", ["launch", "--reuse-teachers"])
+    launch.main()
+    assert not jobs and len(local) == 8
+    assert "temporal_distillation.student.prepare" in local[1][0]
+    monkeypatch.setattr(sys, "argv", ["launch", "--slurm", "--reuse-teachers"])
+    monkeypatch.setattr(launch.shutil, "which", lambda name: "/bin/sbatch")
     launch.main()
     assert len(jobs) == 4
     assert jobs[0][0][-2].endswith("run_prepare.sbatch")

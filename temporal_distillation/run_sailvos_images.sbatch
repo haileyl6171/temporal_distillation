@@ -17,6 +17,7 @@ cd "${REPO:-$SLURM_SUBMIT_DIR}"
 OUT=${SAILVOS_OUT:-temporal_distillation/data/sailvos}
 PY=.venv/bin/python
 LOGS=${SAILVOS_LOGS:-temporal_distillation/logs}
+run_id=${SLURM_JOB_ID:-local-$$}
 mkdir -p "$LOGS"
 BOX=https://uofi.box.com/shared/static
 TRAIN=(98e10vflopc6z6w70h6me1acv0aqn4yt.001 yrzhc8m1gbz8nkc4eiw33ucz5mck5bbc.002 u4bhab5yio7shmdewvooilrpzq9hpr6j.003
@@ -34,14 +35,14 @@ stream() {  # Concatenate the tar parts in order, as `cat sailvos_*.tar.* | tar 
 extract() {
     local name=$1; shift
     stream "$@" | $PY -m temporal_distillation.build_sailvos extract-images --output "$OUT" --workers 3 \
-        > "$LOGS/sailvos-images-$name-$SLURM_JOB_ID.log" 2>&1
+        > "$LOGS/sailvos-images-$name-$run_id.log" 2>&1
 }
 
 extract val "${VAL[@]}" & val=$!
 extract train "${TRAIN[@]}" & train=$!
 status=0
-wait $val || { echo "val stream failed; see $LOGS/sailvos-images-val-$SLURM_JOB_ID.log"; status=1; }
-wait $train || { echo "train stream failed; see $LOGS/sailvos-images-train-$SLURM_JOB_ID.log"; status=1; }
+wait $val || { echo "val stream failed; see $LOGS/sailvos-images-val-$run_id.log"; status=1; }
+wait $train || { echo "train stream failed; see $LOGS/sailvos-images-train-$run_id.log"; status=1; }
 if (( status == 0 )); then
     $PY -m temporal_distillation.build_sailvos verify --output "$OUT"
 fi
